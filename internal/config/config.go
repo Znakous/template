@@ -23,6 +23,12 @@ type Config struct {
 	DatabaseMaxConnLifetime time.Duration
 	DatabaseConnectTimeout  time.Duration
 	DatabaseQueryTimeout    time.Duration
+	PositionCheckInterval   time.Duration
+	PositionStaleAfter      time.Duration
+	PositionWorkers         int
+	PositionQueueSize       int
+	PushHTTPURL             string
+	PushRequestTimeout      time.Duration
 
 	OTELServiceName          string
 	OTELExporterOTLPEndpoint string
@@ -71,6 +77,24 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.DatabaseQueryTimeout, err = requiredDuration("DATABASE_QUERY_TIMEOUT"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PositionCheckInterval, err = requiredDuration("POSITION_CHECK_INTERVAL"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PositionStaleAfter, err = requiredDuration("POSITION_STALE_AFTER"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PositionWorkers, err = requiredPositiveInt("POSITION_WORKERS"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PositionQueueSize, err = requiredPositiveInt("POSITION_QUEUE_SIZE"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushRequestTimeout, err = requiredDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
 		return Config{}, err
 	}
 	if cfg.DatabaseMaxConns <= 0 || cfg.DatabaseMinConns < 0 || cfg.DatabaseMinConns > cfg.DatabaseMaxConns {
@@ -126,6 +150,18 @@ func requiredInt32(name string) (int32, error) {
 		return 0, fmt.Errorf("%s must be an integer", name)
 	}
 	return int32(parsed), nil
+}
+
+func requiredPositiveInt(name string) (int, error) {
+	value, err := required(name)
+	if err != nil {
+		return 0, err
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return parsed, nil
 }
 
 func logLevel() (slog.Level, error) {

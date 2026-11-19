@@ -13,16 +13,18 @@ import (
 	"github.com/Znakous/template/internal/http/domainerror"
 	"github.com/Znakous/template/internal/http/health"
 	"github.com/Znakous/template/internal/http/middleware"
+	positionhttp "github.com/Znakous/template/internal/http/positions"
 	"github.com/Znakous/template/internal/http/trip/create"
 	"github.com/Znakous/template/internal/http/trip/finish"
 	"github.com/Znakous/template/internal/http/trip/get"
 )
 
 type Server struct {
-	create *create.Handler
-	get    *get.Handler
-	finish *finish.Handler
-	health *health.Handler
+	create    *create.Handler
+	get       *get.Handler
+	finish    *finish.Handler
+	health    *health.Handler
+	positions *positionhttp.Handler
 }
 
 func NewRouter(
@@ -30,12 +32,13 @@ func NewRouter(
 	get *get.Handler,
 	finish *finish.Handler,
 	health *health.Handler,
+	positions *positionhttp.Handler,
 	logger *slog.Logger,
 	tracerProvider *sdktrace.TracerProvider,
 	meterProvider *sdkmetric.MeterProvider,
 	activeRequests metric.Int64UpDownCounter,
 ) http.Handler {
-	s := &Server{create: create, get: get, finish: finish, health: health}
+	s := &Server{create: create, get: get, finish: finish, health: health, positions: positions}
 	router := chi.NewRouter()
 	router.Use(
 		middleware.Recover(logger),
@@ -58,6 +61,14 @@ func (s *Server) GetTrip(w http.ResponseWriter, r *http.Request, tripID api.Trip
 
 func (s *Server) FinishTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	s.finish.FinishTrip(w, r, tripID)
+}
+
+func (s *Server) CreateTripPosition(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
+	s.positions.CreateTripPosition(w, r, tripID)
+}
+
+func (s *Server) ListTripPositions(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
+	s.positions.ListTripPositions(w, r, tripID)
 }
 
 func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
