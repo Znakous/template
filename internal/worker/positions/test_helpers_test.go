@@ -5,26 +5,18 @@ import (
 	"io"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/goleak"
+	"go.uber.org/mock/gomock"
 
 	"github.com/Znakous/template/internal/model"
 )
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
-}
-
-type testFinder struct {
-	trips []model.StaleTrip
-}
-
-func (f testFinder) FindStaleTrips(context.Context, time.Duration) ([]model.StaleTrip, error) {
-	return f.trips, nil
 }
 
 type testTicker struct {
@@ -47,12 +39,19 @@ type testMetrics struct {
 	changed  chan struct{}
 }
 
-func newTestMetrics() *testMetrics {
-	return &testMetrics{
+func newTestMetrics(t *testing.T) (*MockMetrics, *testMetrics) {
+	t.Helper()
+	observer := &testMetrics{
 		results:  make(map[string]int),
 		requests: make(map[string]int),
 		changed:  make(chan struct{}, 100),
 	}
+	mock := NewMockMetrics(gomock.NewController(t))
+	mock.EXPECT().StaleCheck(gomock.Any(), gomock.Any()).Do(observer.StaleCheck).AnyTimes()
+	mock.EXPECT().QueueSize(gomock.Any(), gomock.Any()).AnyTimes()
+	mock.EXPECT().ActiveWorkers(gomock.Any(), gomock.Any()).AnyTimes()
+	mock.EXPECT().PositionRequest(gomock.Any(), gomock.Any(), gomock.Any()).Do(observer.PositionRequest).AnyTimes()
+	return mock, observer
 }
 
 func (m *testMetrics) StaleCheck(_ context.Context, result string) {
@@ -62,8 +61,6 @@ func (m *testMetrics) StaleCheck(_ context.Context, result string) {
 	m.changed <- struct{}{}
 }
 
-func (*testMetrics) QueueSize(context.Context, int)     {}
-func (*testMetrics) ActiveWorkers(context.Context, int) {}
 func (m *testMetrics) PositionRequest(_ context.Context, result string, _ time.Duration) {
 	m.mu.Lock()
 	m.requests[result]++
@@ -83,21 +80,31 @@ func (m *testMetrics) requestCount(result string) int {
 	return m.requests[result]
 }
 
-type testRequester struct {
-	entered chan struct{}
-	release chan struct{}
-	calls   atomic.Int64
+func newFinderMock(t *testing.T, trips []model.StaleTrip) *MockStaleTripFinder {
+	t.Helper()
+	finder := NewMockStaleTripFinder(gomock.NewController(t))
+	finder.EXPECT().FindStaleTrips(gomock.Any(), time.Minute).Return(trips, nil).AnyTimes()
+	return finder
 }
 
-func (r *testRequester) RequestPosition(ctx context.Context, _, _ uuid.UUID) error {
-	r.calls.Add(1)
-	r.entered <- struct{}{}
-	select {
-	case <-r.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+func newRequesterMock(t *testing.T, calls int, entered chan<- struct{}, release <-chan struct{}) *MockPositionRequester {
+	t.Helper()
+	requester := NewMockPositionRequester(gomock.NewController(t))
+	expectation := requester.EXPECT().RequestPosition(gomock.Any(), gomock.Any(), gomock.Any())
+	if calls == 0 {
+		expectation.Times(0)
+		return requester
 	}
+	expectation.DoAndReturn(func(ctx context.Context, _, _ uuid.UUID) error {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}).Times(calls)
+	return requester
 }
 
 func newTestPool(

@@ -1,3 +1,4 @@
+//go:generate go tool mockgen -source=interfaces.go -destination=mocks_test.go -package=positions
 package positions
 
 import (

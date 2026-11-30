@@ -14,13 +14,12 @@ import (
 func TestWorkerPoolUsesConfiguredCountAndDrainsQueue(t *testing.T) {
 	const workerCount = 3
 	const taskCount = 6
-	metrics := newTestMetrics()
-	requester := &testRequester{
-		entered: make(chan struct{}, taskCount),
-		release: make(chan struct{}, taskCount),
-	}
+	metrics, _ := newTestMetrics(t)
+	entered := make(chan struct{}, taskCount)
+	release := make(chan struct{}, taskCount)
+	requester := newRequesterMock(t, taskCount, entered, release)
 	ticker := &testTicker{ticks: make(chan time.Time)}
-	pool := newTestPool(t, testFinder{}, requester, testClock{ticker}, workerCount, taskCount, metrics)
+	pool := newTestPool(t, newFinderMock(t, nil), requester, testClock{ticker}, workerCount, taskCount, metrics)
 	for range taskCount {
 		pool.enqueue(context.Background(), model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New()}, trace.SpanContext{})
 	}
@@ -29,16 +28,13 @@ func TestWorkerPoolUsesConfiguredCountAndDrainsQueue(t *testing.T) {
 	}
 
 	for range workerCount {
-		awaitSignal(t, requester.entered)
+		awaitSignal(t, entered)
 	}
 	for range taskCount {
-		requester.release <- struct{}{}
+		release <- struct{}{}
 	}
 	for range taskCount - workerCount {
-		awaitSignal(t, requester.entered)
+		awaitSignal(t, entered)
 	}
 	stopPool(t, pool)
-	if got := requester.calls.Load(); got != taskCount {
-		t.Fatalf("request count = %d, want %d", got, taskCount)
-	}
 }

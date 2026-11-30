@@ -85,7 +85,7 @@ func (p *Pool) Start(ctx context.Context) error {
 	}
 	p.started = true
 
-	scanCtx, scanCancel := context.WithCancel(ctx)
+	scanCtx, scanCancel := context.WithCancel(context.WithoutCancel(ctx))
 	workerCtx, workerCancel := context.WithCancel(context.WithoutCancel(ctx))
 	p.scanCancel = scanCancel
 	p.workerCancel = workerCancel
