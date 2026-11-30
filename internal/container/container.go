@@ -42,8 +42,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 	logger := tel.Logger
+	databaseTracer, err := telemetry.NewDBQueryTracer()
+	if err != nil {
+		_ = shutdownTelemetry(context.Background())
+		return nil, err
+	}
 
-	pool, err := postgres.NewPool(ctx, cfg)
+	pool, err := postgres.NewPool(ctx, cfg, databaseTracer)
 	if err != nil {
 		_ = shutdownTelemetry(context.Background())
 		return nil, err
