@@ -61,10 +61,11 @@ func run(ctx context.Context) error {
 	select {
 	case <-appCtx.Done():
 	case err := <-serverErrors:
+		shutdownErr := shutdown(server, app)
 		if !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serve HTTP: %w", err)
+			return errors.Join(fmt.Errorf("serve HTTP: %w", err), shutdownErr)
 		}
-		return nil
+		return shutdownErr
 	}
 
 	return shutdown(server, app)
@@ -74,17 +75,21 @@ func shutdown(server *http.Server, app *container.Container) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), app.ShutdownTimeout)
 	defer cancel()
 
+	var shutdownErrors []error
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		app.Logger.Error("graceful shutdown failed; closing active HTTP connections", "error", err)
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("graceful HTTP shutdown: %w", err))
 		if closeErr := server.Close(); closeErr != nil {
-			return errors.Join(
-				fmt.Errorf("graceful HTTP shutdown: %w", err),
-				fmt.Errorf("force close HTTP server: %w", closeErr),
-			)
+			shutdownErrors = append(shutdownErrors, fmt.Errorf("force close HTTP server: %w", closeErr))
 		}
-		return fmt.Errorf("graceful HTTP shutdown: %w", err)
 	}
 
+	if err := app.StopBackground(shutdownCtx); err != nil {
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("stop background workers: %w", err))
+	}
+	if len(shutdownErrors) > 0 {
+		return errors.Join(shutdownErrors...)
+	}
 	app.Logger.Info("trip service stopped gracefully")
 	return nil
 }

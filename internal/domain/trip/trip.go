@@ -35,6 +35,7 @@ type Trip struct {
 	Status         Status
 	StartedAt      time.Time
 	FinishedAt     *time.Time
+	LastPositionAt *time.Time
 }
 
 func New(id, userID, driverID uuid.UUID, startLatitude, startLongitude, endLatitude, endLongitude float64, price int64) (*Trip, error) {

@@ -2,13 +2,16 @@ package container
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/Znakous/template/internal/config"
+	"github.com/Znakous/template/internal/gateway/push"
 	httpx "github.com/Znakous/template/internal/http"
 	healthh "github.com/Znakous/template/internal/http/health"
+	positionhttp "github.com/Znakous/template/internal/http/positions"
 	createh "github.com/Znakous/template/internal/http/trip/create"
 	finishh "github.com/Znakous/template/internal/http/trip/finish"
 	geth "github.com/Znakous/template/internal/http/trip/get"
@@ -16,11 +19,15 @@ import (
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
 	"github.com/Znakous/template/internal/infra/telemetry"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
+	repoPosition "github.com/Znakous/template/internal/repository/position"
 	repoHistory "github.com/Znakous/template/internal/repository/status_history"
 	repoTrip "github.com/Znakous/template/internal/repository/trip"
+	positiontelemetry "github.com/Znakous/template/internal/telemetry"
+	positionu "github.com/Znakous/template/internal/usecase/position"
 	createu "github.com/Znakous/template/internal/usecase/trip/create"
 	finishu "github.com/Znakous/template/internal/usecase/trip/finish"
 	getu "github.com/Znakous/template/internal/usecase/trip/get"
+	"github.com/Znakous/template/internal/worker/positions"
 )
 
 type Container struct {
@@ -28,12 +35,20 @@ type Container struct {
 	Handler         http.Handler
 	ShutdownTimeout time.Duration
 	close           func()
+	stopBackground  func(context.Context) error
 }
 
 func (c *Container) Close() {
 	if c.close != nil {
 		c.close()
 	}
+}
+
+func (c *Container) StopBackground(ctx context.Context) error {
+	if c.stopBackground == nil {
+		return nil
+	}
+	return c.stopBackground(ctx)
 }
 
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
@@ -58,10 +73,49 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	tripRepo := repoTrip.New(pool)
 	idempotencyRepo := repoIdempotency.New(pool)
 	historyRepo := repoHistory.New(pool)
+	positionRepo := repoPosition.New(pool)
 
 	createUC := createu.New(transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger)
 	getUC := getu.New(tripRepo, cfg.DatabaseQueryTimeout)
 	finishUC := finishu.New(transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger)
+	positionMetrics, err := positiontelemetry.NewPositionMetrics()
+	if err != nil {
+		pool.Close()
+		_ = shutdownTelemetry(context.Background())
+		return nil, fmt.Errorf("initialize position metrics: %w", err)
+	}
+	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics)
+
+	pushClient, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	if err != nil {
+		pool.Close()
+		_ = shutdownTelemetry(context.Background())
+		return nil, fmt.Errorf("initialize push service client: %w", err)
+	}
+	positionPool, err := positions.New(
+		positionUC,
+		pushClient,
+		positionMetrics,
+		logger,
+		nil,
+		cfg.PositionCheckInterval,
+		cfg.PositionStaleAfter,
+		cfg.PositionWorkers,
+		cfg.PositionQueueSize,
+		cfg.PushRequestTimeout,
+	)
+	if err != nil {
+		pushClient.Close()
+		pool.Close()
+		_ = shutdownTelemetry(context.Background())
+		return nil, fmt.Errorf("initialize position worker pool: %w", err)
+	}
+	if err := positionPool.Start(ctx); err != nil {
+		pushClient.Close()
+		pool.Close()
+		_ = shutdownTelemetry(context.Background())
+		return nil, fmt.Errorf("start position worker pool: %w", err)
+	}
 
 	readiness := postgres.NewReadiness(pool, cfg.DatabaseQueryTimeout)
 
@@ -69,14 +123,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	getHandler := geth.New(getUC, logger)
 	finishHandler := finishh.New(finishUC, logger)
 	healthHandler := healthh.New(readiness)
+	positionHandler := positionhttp.New(positionUC, positionPool, logger)
 
-	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
+	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, positionHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
 
 	return &Container{
 		Logger:          logger,
 		Handler:         handler,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		stopBackground:  positionPool.Stop,
 		close: func() {
+			pushClient.Close()
 			pool.Close()
 			_ = shutdownTelemetry(context.Background())
 		},
