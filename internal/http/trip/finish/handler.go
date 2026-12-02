@@ -7,14 +7,15 @@ import (
 	"github.com/Znakous/template/internal/generated"
 	"github.com/Znakous/template/internal/http/domainerror"
 	"github.com/Znakous/template/internal/http/respond"
+	finishcontract "github.com/Znakous/template/internal/transport/trip/finish"
 )
 
 type Handler struct {
-	trips  tripsUsecase
+	trips  finishcontract.TripsUsecase
 	logger *slog.Logger
 }
 
-func New(trips tripsUsecase, logger *slog.Logger) *Handler {
+func New(trips finishcontract.TripsUsecase, logger *slog.Logger) *Handler {
 	return &Handler{trips: trips, logger: logger}
 }
 

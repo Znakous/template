@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+
+	googlegrpc "google.golang.org/grpc"
 
 	"github.com/Znakous/template/internal/config"
 	"github.com/Znakous/template/internal/container"
@@ -52,26 +55,35 @@ func run(ctx context.Context) error {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
-	serverErrors := make(chan error, 1)
+	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("listen for gRPC: %w", err)
+	}
+
+	serverErrors := make(chan error, 2)
 	go func() {
 		serverErrors <- server.ListenAndServe()
 	}()
+	go func() {
+		serverErrors <- app.GRPCServer.Serve(grpcListener)
+	}()
 	app.Logger.Info("trip service started", "addr", cfg.HTTPAddr)
+	app.Logger.Info("gRPC trip service started", "addr", cfg.GRPCAddr)
 
 	select {
 	case <-appCtx.Done():
 	case err := <-serverErrors:
-		shutdownErr := shutdown(server, app)
-		if !errors.Is(err, http.ErrServerClosed) {
-			return errors.Join(fmt.Errorf("serve HTTP: %w", err), shutdownErr)
+		shutdownErr := shutdown(server, app.GRPCServer, app)
+		if !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, googlegrpc.ErrServerStopped) {
+			return errors.Join(fmt.Errorf("serve: %w", err), shutdownErr)
 		}
 		return shutdownErr
 	}
 
-	return shutdown(server, app)
+	return shutdown(server, app.GRPCServer, app)
 }
 
-func shutdown(server *http.Server, app *container.Container) error {
+func shutdown(server *http.Server, grpcServer *googlegrpc.Server, app *container.Container) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), app.ShutdownTimeout)
 	defer cancel()
 
@@ -82,6 +94,20 @@ func shutdown(server *http.Server, app *container.Container) error {
 		if closeErr := server.Close(); closeErr != nil {
 			shutdownErrors = append(shutdownErrors, fmt.Errorf("force close HTTP server: %w", closeErr))
 		}
+	}
+
+	grpcStopped := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(grpcStopped)
+	}()
+	select {
+	case <-grpcStopped:
+	case <-shutdownCtx.Done():
+		app.Logger.Error("graceful gRPC shutdown failed; stopping active connections", "error", shutdownCtx.Err())
+		grpcServer.Stop()
+		<-grpcStopped
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("graceful gRPC shutdown: %w", shutdownCtx.Err()))
 	}
 
 	if err := app.StopBackground(shutdownCtx); err != nil {

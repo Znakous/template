@@ -7,8 +7,15 @@ import (
 	"net/http"
 	"time"
 
+	googlegrpc "google.golang.org/grpc"
+
 	"github.com/Znakous/template/internal/config"
 	"github.com/Znakous/template/internal/gateway/push"
+	grpcx "github.com/Znakous/template/internal/grpc"
+	positiongrpc "github.com/Znakous/template/internal/grpc/positions"
+	creategrpc "github.com/Znakous/template/internal/grpc/trip/create"
+	finishgrpc "github.com/Znakous/template/internal/grpc/trip/finish"
+	getgrpc "github.com/Znakous/template/internal/grpc/trip/get"
 	httpx "github.com/Znakous/template/internal/http"
 	healthh "github.com/Znakous/template/internal/http/health"
 	positionhttp "github.com/Znakous/template/internal/http/positions"
@@ -33,6 +40,7 @@ import (
 type Container struct {
 	Logger          *slog.Logger
 	Handler         http.Handler
+	GRPCServer      *googlegrpc.Server
 	ShutdownTimeout time.Duration
 	close           func()
 	stopBackground  func(context.Context) error
@@ -127,9 +135,16 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, positionHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
 
+	createGRPCHandler := creategrpc.New(createUC)
+	getGRPCHandler := getgrpc.New(getUC)
+	finishGRPCHandler := finishgrpc.New(finishUC)
+	positionGRPCHandler := positiongrpc.New(positionUC, positionPool)
+	grpcServer := grpcx.NewRPCServer(createGRPCHandler, getGRPCHandler, finishGRPCHandler, positionGRPCHandler)
+
 	return &Container{
 		Logger:          logger,
 		Handler:         handler,
+		GRPCServer:      grpcServer,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		stopBackground:  positionPool.Stop,
 		close: func() {
