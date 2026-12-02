@@ -12,6 +12,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/Znakous/template/internal/domain/trip"
+	"github.com/Znakous/template/internal/model"
 	"github.com/Znakous/template/internal/usecase/trip/create"
 )
 
@@ -70,6 +71,49 @@ func TestCreate_Success(t *testing.T) {
 	}
 	if out.Trip.Status != trip.StatusActive {
 		t.Fatalf("expected status %q, got %q", trip.StatusActive, out.Trip.Status)
+	}
+}
+
+func TestCreate_InsertsTripBeforeIdempotencyKey(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	tx := NewMocktxManager(ctrl)
+	trips := NewMocktripRepository(ctrl)
+	history := NewMockstatusHistoryRepository(ctrl)
+	idempotency := NewMockidempotencyRepository(ctrl)
+	metrics := NewMockmetrics(ctrl)
+	uc := create.New(tx, trips, history, idempotency, time.Second, metrics, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	key := uuid.MustParse("395c114a-b4e9-4cec-aae5-2c64f28f7472")
+	in := create.Input{
+		UserID:         uuid.MustParse("5cb72c04-7650-45c9-a79b-bcdba0631e0e"),
+		DriverID:       uuid.MustParse("8860b315-ec86-42eb-a17c-7c163d721ff7"),
+		StartLatitude:  59.9398,
+		StartLongitude: 30.3146,
+		EndLatitude:    59.929,
+		EndLongitude:   30.3626,
+		Price:          1450,
+	}
+
+	gomock.InOrder(
+		idempotency.EXPECT().Get(gomock.Any(), key).Return(
+			model.IdempotencyRecord{}, trip.ErrIdempotencyKeyNotFound,
+		),
+		tx.EXPECT().Do(gomock.Any(), runInTx()).DoAndReturn(
+			func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
+		),
+		trips.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil),
+		idempotency.EXPECT().Create(gomock.Any(), key, gomock.Any(), gomock.Any()).Return(nil),
+		history.EXPECT().Add(gomock.Any(), gomock.Any(), nil, trip.StatusActive, nil).Return(nil),
+		metrics.EXPECT().TripCreated(gomock.Any()),
+	)
+
+	out, err := uc.Create(context.Background(), in, &key)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !out.Created {
+		t.Fatal("expected created trip")
 	}
 }
 
