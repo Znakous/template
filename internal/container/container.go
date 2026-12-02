@@ -70,7 +70,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	finishHandler := finishh.New(finishUC, logger)
 	healthHandler := healthh.New(readiness)
 
-	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, logger, tel.TracerProvider, tel.MeterProvider)
+	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
 
 	return &Container{
 		Logger:          logger,

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
@@ -32,12 +33,13 @@ func NewRouter(
 	logger *slog.Logger,
 	tracerProvider *sdktrace.TracerProvider,
 	meterProvider *sdkmetric.MeterProvider,
+	activeRequests metric.Int64UpDownCounter,
 ) http.Handler {
 	s := &Server{create: create, get: get, finish: finish, health: health}
 	router := chi.NewRouter()
 	router.Use(
 		middleware.Recover(logger),
-		middleware.OTelHTTP(tracerProvider, meterProvider),
+		middleware.OTelHTTP(router, tracerProvider, meterProvider, activeRequests),
 		middleware.Logging(logger),
 	)
 	return api.HandlerWithOptions(s, api.ChiServerOptions{

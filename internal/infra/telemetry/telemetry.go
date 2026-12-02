@@ -41,10 +41,11 @@ func (b *Business) TripCompleted(ctx context.Context) {
 }
 
 type Telemetry struct {
-	Logger         *slog.Logger
-	TracerProvider *sdktrace.TracerProvider
-	MeterProvider  *sdkmetric.MeterProvider
-	Business       *Business
+	Logger             *slog.Logger
+	TracerProvider     *sdktrace.TracerProvider
+	MeterProvider      *sdkmetric.MeterProvider
+	Business           *Business
+	HTTPActiveRequests metric.Int64UpDownCounter
 }
 
 func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
@@ -102,6 +103,14 @@ func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("create tripgo.trips.completed counter: %w", err)
 	}
+	httpActiveRequests, err := meter.Int64UpDownCounter(
+		"http.server.active_requests",
+		metric.WithDescription("Number of active HTTP server requests."),
+		metric.WithUnit("{request}"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create http.server.active_requests counter: %w", err)
+	}
 
 	logger := newLogger(cfg)
 
@@ -124,6 +133,7 @@ func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
 			tripsCreated:   tripsCreated,
 			tripsCompleted: tripsCompleted,
 		},
+		HTTPActiveRequests: httpActiveRequests,
 	}, shutdown, nil
 }
 
