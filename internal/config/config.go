@@ -28,7 +28,9 @@ type Config struct {
 	PositionStaleAfter      time.Duration
 	PositionWorkers         int
 	PositionQueueSize       int
+	PushTransport           string
 	PushHTTPURL             string
+	PushGRPCAddr            string
 	PushRequestTimeout      time.Duration
 
 	OTELServiceName          string
@@ -95,8 +97,18 @@ func Load() (Config, error) {
 	if cfg.PositionQueueSize, err = requiredPositiveInt("POSITION_QUEUE_SIZE"); err != nil {
 		return Config{}, err
 	}
-	if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
-		return Config{}, err
+	cfg.PushTransport = strings.ToLower(optional("PUSH_TRANSPORT", "http"))
+	switch cfg.PushTransport {
+	case "http":
+		if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
+			return Config{}, err
+		}
+	case "grpc":
+		if cfg.PushGRPCAddr, err = required("PUSH_GRPC_ADDR"); err != nil {
+			return Config{}, err
+		}
+	default:
+		return Config{}, fmt.Errorf("PUSH_TRANSPORT must be http or grpc")
 	}
 	if cfg.PushRequestTimeout, err = requiredDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
 		return Config{}, err

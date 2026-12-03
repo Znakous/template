@@ -94,11 +94,35 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics)
 
-	pushClient, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-	if err != nil {
+	var pushClient positions.PositionRequester
+	var closePushClient func()
+	switch cfg.PushTransport {
+	case "http":
+		client, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+		if err != nil {
+			pool.Close()
+			_ = shutdownTelemetry(context.Background())
+			return nil, fmt.Errorf("initialize HTTP push client: %w", err)
+		}
+		pushClient = client
+		closePushClient = client.Close
+	case "grpc":
+		client, err := push.NewGRPCClient(cfg.PushGRPCAddr, cfg.PushRequestTimeout, logger, tel.GRPCClientDuration)
+		if err != nil {
+			pool.Close()
+			_ = shutdownTelemetry(context.Background())
+			return nil, fmt.Errorf("initialize gRPC push client: %w", err)
+		}
+		pushClient = client
+		closePushClient = func() {
+			if err := client.Close(); err != nil {
+				logger.Error("close gRPC push client", "error", err)
+			}
+		}
+	default:
 		pool.Close()
 		_ = shutdownTelemetry(context.Background())
-		return nil, fmt.Errorf("initialize push service client: %w", err)
+		return nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
 	}
 	positionPool, err := positions.New(
 		positionUC,
@@ -113,13 +137,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		cfg.PushRequestTimeout,
 	)
 	if err != nil {
-		pushClient.Close()
+		closePushClient()
 		pool.Close()
 		_ = shutdownTelemetry(context.Background())
 		return nil, fmt.Errorf("initialize position worker pool: %w", err)
 	}
 	if err := positionPool.Start(ctx); err != nil {
-		pushClient.Close()
+		closePushClient()
 		pool.Close()
 		_ = shutdownTelemetry(context.Background())
 		return nil, fmt.Errorf("start position worker pool: %w", err)
@@ -156,7 +180,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		stopBackground:  positionPool.Stop,
 		close: func() {
-			pushClient.Close()
+			closePushClient()
 			pool.Close()
 			_ = shutdownTelemetry(context.Background())
 		},

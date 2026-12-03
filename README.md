@@ -24,6 +24,9 @@ PUSH_REQUEST_TIMEOUT=1s
 make run
 ```
 
+`PUSH_TRANSPORT` выбирает клиента для Push Service: `http` (по умолчанию) или `grpc`.
+Для `grpc` укажите `PUSH_GRPC_ADDR` вместо `PUSH_HTTP_URL`.
+
 убить
 ```sh
 make kill
