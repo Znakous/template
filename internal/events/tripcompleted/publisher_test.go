@@ -27,8 +27,8 @@ type metricsStub struct {
 	results []string
 }
 
-func (s *metricsStub) EventPublished(_ context.Context, result string) {
-	s.results = append(s.results, result)
+func (s *metricsStub) EventPublished(_ context.Context, eventType, result string) {
+	s.results = append(s.results, eventType+":"+result)
 }
 
 func TestPublishCompleted(t *testing.T) {
@@ -72,7 +72,7 @@ func TestPublishCompleted(t *testing.T) {
 		headers["content-type"] != "application/json" {
 		t.Fatalf("unexpected headers: %+v", headers)
 	}
-	if len(metrics.results) != 1 || metrics.results[0] != "success" {
+	if len(metrics.results) != 1 || metrics.results[0] != "trip.completed:ok" {
 		t.Fatalf("metric results = %v", metrics.results)
 	}
 }
@@ -88,7 +88,7 @@ func TestPublishCompletedRecordsFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected publish error")
 	}
-	if len(metrics.results) != 1 || metrics.results[0] != "error" {
+	if len(metrics.results) != 1 || metrics.results[0] != "trip.completed:error" {
 		t.Fatalf("metric results = %v", metrics.results)
 	}
 }

@@ -48,22 +48,22 @@ type point struct {
 func (c *Consumer) Handle(ctx context.Context, message kafka.Message) error {
 	var input command
 	if err := json.Unmarshal(message.Value, &input); err != nil {
-		return c.failed(ctx, fmt.Errorf("decode create-trip command: %w", err))
+		return fmt.Errorf("decode create-trip command: %w", err)
 	}
 	if err := validate(input); err != nil {
-		return c.failed(ctx, err)
+		return err
 	}
 	commandID, err := parseUUID(input.CommandID, "command_id")
 	if err != nil {
-		return c.failed(ctx, err)
+		return err
 	}
 	userID, err := parseUUID(input.UserID, "user_id")
 	if err != nil {
-		return c.failed(ctx, err)
+		return err
 	}
 	driverID, err := parseUUID(input.DriverID, "driver_id")
 	if err != nil {
-		return c.failed(ctx, err)
+		return err
 	}
 	_, duplicate, err := c.creator.CreateFromCommand(ctx, create.Input{
 		UserID: userID, DriverID: driverID,
@@ -72,19 +72,14 @@ func (c *Consumer) Handle(ctx context.Context, message kafka.Message) error {
 		Price: *input.Price,
 	}, commandID)
 	if err != nil {
-		return c.failed(ctx, err)
+		return err
 	}
 	if duplicate {
 		c.metrics.CommandConsumed(ctx, "duplicate")
 		return nil
 	}
-	c.metrics.CommandConsumed(ctx, "success")
+	c.metrics.CommandConsumed(ctx, "ok")
 	return nil
-}
-
-func (c *Consumer) failed(ctx context.Context, err error) error {
-	c.metrics.CommandConsumed(ctx, "error")
-	return err
 }
 
 func validate(input command) error {

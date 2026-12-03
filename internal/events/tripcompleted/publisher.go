@@ -19,7 +19,7 @@ type messagePublisher interface {
 }
 
 type metrics interface {
-	EventPublished(context.Context, string)
+	EventPublished(context.Context, string, string)
 }
 
 type Publisher struct {
@@ -50,13 +50,13 @@ func (p *Publisher) PublishCompleted(ctx context.Context, t trip.Trip) error {
 		OccurredAt: time.Now().UTC(),
 	}
 	if t.FinishedAt == nil {
-		p.metrics.EventPublished(ctx, "error")
+		p.metrics.EventPublished(ctx, eventType, "error")
 		return fmt.Errorf("completed trip %s has no finished_at", t.ID)
 	}
 	event.FinishedAt = *t.FinishedAt
 	payload, err := json.Marshal(event)
 	if err != nil {
-		p.metrics.EventPublished(ctx, "error")
+		p.metrics.EventPublished(ctx, eventType, "error")
 		return fmt.Errorf("marshal trip.completed event: %w", err)
 	}
 
@@ -71,9 +71,9 @@ func (p *Publisher) PublishCompleted(ctx context.Context, t trip.Trip) error {
 		},
 	})
 	if err != nil {
-		p.metrics.EventPublished(ctx, "error")
+		p.metrics.EventPublished(ctx, eventType, "error")
 		return err
 	}
-	p.metrics.EventPublished(ctx, "success")
+	p.metrics.EventPublished(ctx, eventType, "ok")
 	return nil
 }

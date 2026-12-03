@@ -59,7 +59,7 @@ func TestHandleCreateTripCommand(t *testing.T) {
 		creator.input.StartLatitude != 59.9 || creator.input.EndLongitude != 30.4 || creator.input.Price != 0 {
 		t.Fatalf("unexpected create input: %+v", creator)
 	}
-	if len(metrics.results) != 1 || metrics.results[0] != "success" {
+	if len(metrics.results) != 1 || metrics.results[0] != "ok" {
 		t.Fatalf("metric results = %v", metrics.results)
 	}
 }
@@ -92,14 +92,22 @@ func TestHandleInvalidCommand(t *testing.T) {
 	if err := consumer.Handle(context.Background(), kafka.Message{Value: []byte(`{"command_id":"bad"}`)}); err == nil {
 		t.Fatal("Handle() expected validation error")
 	}
-	if len(metrics.results) != 1 || metrics.results[0] != "error" {
-		t.Fatalf("metric results = %v", metrics.results)
+	if len(metrics.results) != 0 {
+		t.Fatalf("failed commands must be counted only after DLQ publish, got %v", metrics.results)
 	}
 }
 
 type dlqPublisherStub struct {
 	message kafka.Message
 	err     error
+}
+
+type dlqMetricsStub struct {
+	results []string
+}
+
+func (s *dlqMetricsStub) CommandConsumed(_ context.Context, result string) {
+	s.results = append(s.results, result)
 }
 
 func (s *dlqPublisherStub) Publish(_ context.Context, message kafka.Message) error {
@@ -109,7 +117,8 @@ func (s *dlqPublisherStub) Publish(_ context.Context, message kafka.Message) err
 
 func TestDeadLetterPreservesOriginalMessage(t *testing.T) {
 	producer := &dlqPublisherStub{}
-	publisher := NewDeadLetterPublisher(producer, "trip.commands.v1.dlq", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	metrics := &dlqMetricsStub{}
+	publisher := NewDeadLetterPublisher(producer, "trip.commands.v1.dlq", slog.New(slog.NewTextHandler(io.Discard, nil)), metrics)
 	original := kafka.Message{
 		Topic: "trip.commands.v1", Partition: 2, Offset: 18, Key: []byte("driver"),
 		Value: []byte(`{"invalid":true}`), Headers: []kafka.Header{{Key: "content-type", Value: []byte("application/json")}},
@@ -130,13 +139,17 @@ func TestDeadLetterPreservesOriginalMessage(t *testing.T) {
 		headers["dlq.error"] != "bad payload" || headers["dlq.reason"] == "" || headers["dlq.occurred_at"] == "" {
 		t.Fatalf("unexpected DLQ headers: %+v", headers)
 	}
+	if len(metrics.results) != 1 || metrics.results[0] != "dlq" {
+		t.Fatalf("metric results = %v", metrics.results)
+	}
 }
 
 func TestDeadLetterPublishFailureLogsOriginalPayload(t *testing.T) {
 	producer := &dlqPublisherStub{err: errors.New("broker unavailable")}
 	var logs strings.Builder
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	publisher := NewDeadLetterPublisher(producer, "trip.commands.v1.dlq", logger)
+	metrics := &dlqMetricsStub{}
+	publisher := NewDeadLetterPublisher(producer, "trip.commands.v1.dlq", logger, metrics)
 	original := kafka.Message{
 		Topic: "trip.commands.v1", Partition: 2, Offset: 18,
 		Key: []byte("driver-123"), Value: []byte(`{"command_id":"sensitive-id"}`),
@@ -155,5 +168,8 @@ func TestDeadLetterPublishFailureLogsOriginalPayload(t *testing.T) {
 		if !strings.Contains(logs.String(), field) {
 			t.Errorf("log does not contain %s: %s", field, logs.String())
 		}
+	}
+	if len(metrics.results) != 0 {
+		t.Fatalf("failed DLQ publish must not count as consumed: %v", metrics.results)
 	}
 }

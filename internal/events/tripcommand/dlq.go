@@ -18,10 +18,20 @@ type DeadLetterPublisher struct {
 	producer messagePublisher
 	topic    string
 	logger   *slog.Logger
+	metrics  interface {
+		CommandConsumed(context.Context, string)
+	}
 }
 
-func NewDeadLetterPublisher(producer messagePublisher, topic string, logger *slog.Logger) *DeadLetterPublisher {
-	return &DeadLetterPublisher{producer: producer, topic: topic, logger: logger}
+func NewDeadLetterPublisher(
+	producer messagePublisher,
+	topic string,
+	logger *slog.Logger,
+	metrics interface {
+		CommandConsumed(context.Context, string)
+	},
+) *DeadLetterPublisher {
+	return &DeadLetterPublisher{producer: producer, topic: topic, logger: logger, metrics: metrics}
 }
 
 func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Message, cause error) error {
@@ -50,6 +60,7 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 		p.logger.LogAttrs(ctx, slog.LevelError, "publish Kafka command to DLQ failed", fields...)
 		return err
 	}
+	p.metrics.CommandConsumed(ctx, "dlq")
 	fields := messageLogFields(original)
 	fields = append(fields,
 		slog.String("topic", original.Topic),

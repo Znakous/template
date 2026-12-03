@@ -13,20 +13,33 @@ type Handler func(context.Context, Message) error
 type FailureHandler func(context.Context, Message, error) error
 
 type Consumer struct {
-	reader *kafkago.Reader
-	limit  int
+	reader  *kafkago.Reader
+	limit   int
+	metrics interface {
+		ConsumerLag(context.Context, int64)
+	}
 }
 
-func NewConsumer(brokers []string, topic, group string, parallelism int) (*Consumer, error) {
+func NewConsumer(
+	brokers []string,
+	topic, group string,
+	parallelism int,
+	metrics interface {
+		ConsumerLag(context.Context, int64)
+	},
+) (*Consumer, error) {
 	if parallelism <= 0 {
 		return nil, fmt.Errorf("consumer parallelism must be positive")
+	}
+	if metrics == nil {
+		return nil, fmt.Errorf("consumer metrics are required")
 	}
 	return &Consumer{reader: kafkago.NewReader(kafkago.ReaderConfig{
 		Brokers:        brokers,
 		Topic:          topic,
 		GroupID:        group,
 		CommitInterval: 0,
-	}), limit: parallelism}, nil
+	}), limit: parallelism, metrics: metrics}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHandler) error {
@@ -58,6 +71,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 			}
 			break
 		}
+		c.metrics.ConsumerLag(runCtx, c.reader.Stats().Lag)
 
 		mu.Lock()
 		queue := queues[message.Partition]
@@ -120,6 +134,7 @@ func (c *Consumer) processPartition(
 			fail(fmt.Errorf("commit Kafka message offset: %w", err))
 			return
 		}
+		c.metrics.ConsumerLag(workCtx, c.reader.Stats().Lag)
 		<-parallel
 	}
 }

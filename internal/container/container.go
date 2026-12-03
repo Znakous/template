@@ -114,7 +114,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka metrics: %w", err)
 	}
-	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers)
+	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers, kafkaMetrics)
 	closers = append(closers, func() {
 		if err := kafkaProducer.Close(); err != nil {
 			logger.Error("close Kafka producer", "error", err)
@@ -173,7 +173,9 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
 		repoProcessedCommand.New(pool),
 	)
-	commandConsumer, err := kafka.NewConsumer(cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers)
+	commandConsumer, err := kafka.NewConsumer(
+		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers, kafkaMetrics,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka command consumer: %w", err)
 	}
@@ -186,7 +188,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, fmt.Errorf("start position worker pool: %w", err)
 	}
 	commandHandler := tripcommand.NewConsumer(createUC, kafkaMetrics)
-	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(kafkaProducer, cfg.TripCommandsDLQTopic, logger)
+	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(kafkaProducer, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
 	consumerCtx, cancelConsumer := context.WithCancel(ctx)
 	consumerDone := make(chan error, 1)
 	go func() {

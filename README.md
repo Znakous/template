@@ -29,6 +29,20 @@ make run
 
 ## Kafka
 
+Метрики:
+
+- `messaging.publish.duration` — длительность отправки в топик, атрибут
+  `messaging.destination.name`;
+- `tripgo.events.published` — опубликованные события, атрибуты `event_type` и
+  `result` (`ok` или `error`);
+- `tripgo.commands.consumed` — результат обработки команды: `ok`, `duplicate`
+  или `dlq`;
+- `tripgo.consumer.lag` — lag consumer-а
+
+Рост lag означает, что consumer не успевает за топиком; `dlq` показывает
+сообщения, которые не удалось обработать, а `error` у событий — потерю события
+до внедрения transactional outbox.
+
 Пример команды (ключ `driver_id` <- порядок событий по водителю важен)
 
 ```json

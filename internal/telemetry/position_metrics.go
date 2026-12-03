@@ -14,6 +14,8 @@ import (
 type KafkaMetrics struct {
 	eventsPublished  metric.Int64Counter
 	commandsConsumed metric.Int64Counter
+	publishDuration  metric.Float64Histogram
+	consumerLag      metric.Int64Gauge
 }
 
 func NewKafkaMetrics() (*KafkaMetrics, error) {
@@ -26,15 +28,34 @@ func NewKafkaMetrics() (*KafkaMetrics, error) {
 	if metrics.commandsConsumed, err = meter.Int64Counter("tripgo.commands.consumed"); err != nil {
 		return nil, fmt.Errorf("create consumed commands counter: %w", err)
 	}
+	if metrics.publishDuration, err = meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s")); err != nil {
+		return nil, fmt.Errorf("create messaging publish duration histogram: %w", err)
+	}
+	if metrics.consumerLag, err = meter.Int64Gauge("tripgo.consumer.lag"); err != nil {
+		return nil, fmt.Errorf("create consumer lag gauge: %w", err)
+	}
 	return metrics, nil
 }
 
-func (m *KafkaMetrics) EventPublished(ctx context.Context, result string) {
-	m.eventsPublished.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+func (m *KafkaMetrics) EventPublished(ctx context.Context, eventType, result string) {
+	m.eventsPublished.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("event_type", eventType),
+		attribute.String("result", result),
+	))
 }
 
 func (m *KafkaMetrics) CommandConsumed(ctx context.Context, result string) {
 	m.commandsConsumed.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
+func (m *KafkaMetrics) PublishDuration(ctx context.Context, destination string, duration time.Duration) {
+	m.publishDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(
+		attribute.String("messaging.destination.name", destination),
+	))
+}
+
+func (m *KafkaMetrics) ConsumerLag(ctx context.Context, lag int64) {
+	m.consumerLag.Record(ctx, lag)
 }
 
 type PositionMetrics struct {
