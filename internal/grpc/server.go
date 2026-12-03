@@ -2,8 +2,14 @@ package grpc
 
 import (
 	"context"
+	"log/slog"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	googlegrpc "google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
 
 	"github.com/Znakous/template/internal/generated/trip/v1"
 	positiongrpc "github.com/Znakous/template/internal/grpc/positions"
@@ -40,9 +46,21 @@ func NewRPCServer(
 	get *getgrpc.Handler,
 	finish *finishgrpc.Handler,
 	positions *positiongrpc.Handler,
+	logger *slog.Logger,
+	tracerProvider trace.TracerProvider,
+	requestDuration metric.Float64Histogram,
 ) *googlegrpc.Server {
-	server := googlegrpc.NewServer()
+	interceptors := newServerInterceptors(logger, tracerProvider, requestDuration)
+	server := googlegrpc.NewServer(
+		googlegrpc.UnaryInterceptor(interceptors.unary()),
+		googlegrpc.StreamInterceptor(interceptors.stream()),
+	)
 	tripv1.RegisterTripServiceServer(server, NewServer(create, get, finish, positions))
+	healthServer := health.NewServer()
+	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthServer.SetServingStatus(tripv1.TripService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(server, healthServer)
+	reflection.Register(server)
 	return server
 }
 

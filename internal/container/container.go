@@ -139,7 +139,15 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	getGRPCHandler := getgrpc.New(getUC)
 	finishGRPCHandler := finishgrpc.New(finishUC)
 	positionGRPCHandler := positiongrpc.New(positionUC, positionPool)
-	grpcServer := grpcx.NewRPCServer(createGRPCHandler, getGRPCHandler, finishGRPCHandler, positionGRPCHandler)
+	grpcServer := grpcx.NewRPCServer(
+		createGRPCHandler,
+		getGRPCHandler,
+		finishGRPCHandler,
+		positionGRPCHandler,
+		logger,
+		tel.TracerProvider,
+		tel.GRPCServerDuration,
+	)
 
 	return &Container{
 		Logger:          logger,
