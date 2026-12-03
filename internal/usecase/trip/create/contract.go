@@ -3,12 +3,15 @@ package create
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
 	"github.com/Znakous/template/internal/domain/trip"
 	"github.com/Znakous/template/internal/model"
 )
+
+var errCommandAlreadyProcessed = errors.New("command already processed")
 
 type Input struct {
 	UserID         uuid.UUID
@@ -47,5 +50,10 @@ type (
 
 	metrics interface {
 		TripCreated(ctx context.Context)
+	}
+
+	processedCommandsRepository interface {
+		Create(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
+		Exists(ctx context.Context, commandID uuid.UUID) (bool, error)
 	}
 )

@@ -27,6 +27,23 @@ make run
 `PUSH_TRANSPORT` выбирает клиента для Push Service: `http` (по умолчанию) или `grpc`.
 Для `grpc` укажите `PUSH_GRPC_ADDR` вместо `PUSH_HTTP_URL`.
 
+## Kafka
+
+Пример команды (ключ `driver_id` <- порядок событий по водителю важен)
+
+```json
+{
+  "command_id": "3a7c1e55-2f90-4b6d-9a11-6d4e0f2b8c73",
+  "user_id": "5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+  "driver_id": "8860b315-ec86-42eb-a17c-7c163d721ff5",
+  "start_point": { "latitude": 59.9398, "longitude": 30.3146 },
+  "end_point": { "latitude": 59.9290, "longitude": 30.3626 },
+  "price": 1450,
+  "issued_at": "2026-08-24T12:00:00Z"
+}
+```
+
+
 убить
 ```sh
 make kill

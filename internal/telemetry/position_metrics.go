@@ -11,6 +11,32 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+type KafkaMetrics struct {
+	eventsPublished  metric.Int64Counter
+	commandsConsumed metric.Int64Counter
+}
+
+func NewKafkaMetrics() (*KafkaMetrics, error) {
+	meter := otel.Meter("trip-service")
+	metrics := &KafkaMetrics{}
+	var err error
+	if metrics.eventsPublished, err = meter.Int64Counter("tripgo.events.published"); err != nil {
+		return nil, fmt.Errorf("create published events counter: %w", err)
+	}
+	if metrics.commandsConsumed, err = meter.Int64Counter("tripgo.commands.consumed"); err != nil {
+		return nil, fmt.Errorf("create consumed commands counter: %w", err)
+	}
+	return metrics, nil
+}
+
+func (m *KafkaMetrics) EventPublished(ctx context.Context, result string) {
+	m.eventsPublished.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
+func (m *KafkaMetrics) CommandConsumed(ctx context.Context, result string) {
+	m.commandsConsumed.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
 type PositionMetrics struct {
 	staleChecks     metric.Int64Counter
 	queueSize       metric.Int64Gauge

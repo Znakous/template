@@ -1,0 +1,182 @@
+package kafka
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	kafkago "github.com/segmentio/kafka-go"
+)
+
+type Handler func(context.Context, Message) error
+type FailureHandler func(context.Context, Message, error) error
+
+type Consumer struct {
+	reader *kafkago.Reader
+	limit  int
+}
+
+func NewConsumer(brokers []string, topic, group string, parallelism int) (*Consumer, error) {
+	if parallelism <= 0 {
+		return nil, fmt.Errorf("consumer parallelism must be positive")
+	}
+	return &Consumer{reader: kafkago.NewReader(kafkago.ReaderConfig{
+		Brokers:        brokers,
+		Topic:          topic,
+		GroupID:        group,
+		CommitInterval: 0,
+	}), limit: parallelism}, nil
+}
+
+func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHandler) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu       sync.Mutex
+		queues   = make(map[int]*partitionQueue)
+		workers  sync.WaitGroup
+		runErr   error
+		errOnce  sync.Once
+		parallel = make(chan struct{}, c.limit)
+	)
+	fail := func(err error) {
+		errOnce.Do(func() {
+			mu.Lock()
+			runErr = err
+			mu.Unlock()
+			cancel()
+		})
+	}
+
+	for {
+		message, err := c.reader.FetchMessage(runCtx)
+		if err != nil {
+			if runCtx.Err() == nil {
+				fail(fmt.Errorf("fetch Kafka message: %w", err))
+			}
+			break
+		}
+
+		mu.Lock()
+		queue := queues[message.Partition]
+		if queue == nil {
+			queue = newPartitionQueue()
+			queues[message.Partition] = queue
+			workers.Add(1)
+			go c.processPartition(ctx, queue, parallel, handle, onFailure, fail, &workers)
+		}
+		mu.Unlock()
+		queue.Enqueue(message)
+	}
+
+	mu.Lock()
+	for _, queue := range queues {
+		queue.Stop()
+	}
+	mu.Unlock()
+	workers.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	return runErr
+}
+
+func (c *Consumer) processPartition(
+	ctx context.Context,
+	queue *partitionQueue,
+	parallel chan struct{},
+	handle Handler,
+	onFailure FailureHandler,
+	fail func(error),
+	workers *sync.WaitGroup,
+) {
+	defer workers.Done()
+	workCtx := context.WithoutCancel(ctx)
+
+	for {
+		message, ok := queue.Next()
+		if !ok {
+			return
+		}
+
+		parallel <- struct{}{}
+		err := handle(workCtx, message)
+		if err != nil {
+			if onFailure == nil {
+				<-parallel
+				fail(fmt.Errorf("process Kafka message: %w", err))
+				return
+			}
+			if dlqErr := onFailure(workCtx, message, err); dlqErr != nil {
+				<-parallel
+				fail(errors.Join(fmt.Errorf("process Kafka message: %w", err), fmt.Errorf("publish to DLQ: %w", dlqErr)))
+				return
+			}
+		}
+		if err := c.reader.CommitMessages(workCtx, message); err != nil {
+			<-parallel
+			fail(fmt.Errorf("commit Kafka message offset: %w", err))
+			return
+		}
+		<-parallel
+	}
+}
+
+func (c *Consumer) Close() error {
+	if err := c.reader.Close(); err != nil {
+		return fmt.Errorf("close Kafka consumer: %w", err)
+	}
+	return nil
+}
+
+type partitionQueue struct {
+	mu       sync.Mutex
+	messages []Message
+	notify   chan struct{}
+	stopped  bool
+}
+
+func newPartitionQueue() *partitionQueue {
+	return &partitionQueue{notify: make(chan struct{}, 1)}
+}
+
+func (q *partitionQueue) Enqueue(message Message) {
+	q.mu.Lock()
+	q.messages = append(q.messages, message)
+	q.mu.Unlock()
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (q *partitionQueue) Stop() {
+	q.mu.Lock()
+	q.stopped = true
+	q.mu.Unlock()
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (q *partitionQueue) Next() (Message, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.messages) > 0 {
+			message := q.messages[0]
+			q.messages[0] = Message{}
+			q.messages = q.messages[1:]
+			q.mu.Unlock()
+			return message, true
+		}
+		stopped := q.stopped
+		q.mu.Unlock()
+		if stopped {
+			return Message{}, false
+		}
+		<-q.notify
+	}
+}

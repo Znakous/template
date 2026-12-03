@@ -32,6 +32,12 @@ type Config struct {
 	PushHTTPURL             string
 	PushGRPCAddr            string
 	PushRequestTimeout      time.Duration
+	BrokerBrokers           []string
+	TripEventsTopic         string
+	TripCommandsTopic       string
+	TripCommandsDLQTopic    string
+	ConsumerGroup           string
+	CommandConsumerWorkers  int
 
 	OTELServiceName          string
 	OTELExporterOTLPEndpoint string
@@ -112,6 +118,37 @@ func Load() (Config, error) {
 	}
 	if cfg.PushRequestTimeout, err = requiredDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
 		return Config{}, err
+	}
+	cfg.BrokerBrokers = strings.Split(optional("BROKER_BROKERS", ""), ",")
+	for i := range cfg.BrokerBrokers {
+		cfg.BrokerBrokers[i] = strings.TrimSpace(cfg.BrokerBrokers[i])
+	}
+	if len(cfg.BrokerBrokers) == 1 && cfg.BrokerBrokers[0] == "" {
+		return Config{}, fmt.Errorf("BROKER_BROKERS is required")
+	}
+	for _, broker := range cfg.BrokerBrokers {
+		if broker == "" {
+			return Config{}, fmt.Errorf("BROKER_BROKERS must not contain empty addresses")
+		}
+	}
+	if cfg.TripEventsTopic, err = required("TRIP_EVENTS_TOPIC"); err != nil {
+		return Config{}, err
+	}
+	if cfg.TripCommandsTopic, err = required("TRIP_COMMANDS_TOPIC"); err != nil {
+		return Config{}, err
+	}
+	if cfg.TripCommandsDLQTopic, err = required("TRIP_COMMANDS_DLQ_TOPIC"); err != nil {
+		return Config{}, err
+	}
+	if cfg.ConsumerGroup, err = required("CONSUMER_GROUP"); err != nil {
+		return Config{}, err
+	}
+	cfg.CommandConsumerWorkers = 4
+	if value := strings.TrimSpace(os.Getenv("COMMAND_CONSUMER_WORKERS")); value != "" {
+		cfg.CommandConsumerWorkers, err = strconv.Atoi(value)
+		if err != nil || cfg.CommandConsumerWorkers <= 0 {
+			return Config{}, fmt.Errorf("COMMAND_CONSUMER_WORKERS must be a positive integer")
+		}
 	}
 	if cfg.DatabaseMaxConns <= 0 || cfg.DatabaseMinConns < 0 || cfg.DatabaseMinConns > cfg.DatabaseMaxConns {
 		return Config{}, fmt.Errorf("DATABASE_MIN_CONNS must be non-negative and no greater than DATABASE_MAX_CONNS")

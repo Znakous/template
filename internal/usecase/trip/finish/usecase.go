@@ -12,12 +12,13 @@ import (
 )
 
 type Usecase struct {
-	transactions txManager
-	trips        tripRepository
-	history      statusHistoryRepository
-	queryTimeout time.Duration
-	metrics      metrics
-	logger       *slog.Logger
+	transactions   txManager
+	trips          tripRepository
+	history        statusHistoryRepository
+	queryTimeout   time.Duration
+	metrics        metrics
+	logger         *slog.Logger
+	eventPublisher completionEventPublisher
 }
 
 func New(
@@ -27,8 +28,9 @@ func New(
 	queryTimeout time.Duration,
 	metrics metrics,
 	logger *slog.Logger,
+	eventPublishers ...completionEventPublisher,
 ) *Usecase {
-	return &Usecase{
+	usecase := &Usecase{
 		transactions: transactions,
 		trips:        trips,
 		history:      history,
@@ -36,6 +38,10 @@ func New(
 		metrics:      metrics,
 		logger:       logger,
 	}
+	if len(eventPublishers) > 0 {
+		usecase.eventPublisher = eventPublishers[0]
+	}
+	return usecase
 }
 
 func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
@@ -61,5 +67,10 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 	}
 	u.metrics.TripCompleted(ctx)
 	u.logger.Info("trip completed", "trip_id", result.ID.String())
+	if u.eventPublisher != nil {
+		if err := u.eventPublisher.PublishCompleted(ctx, result); err != nil {
+			u.logger.Error("publish trip.completed event failed", "trip_id", result.ID.String(), "error", err)
+		}
+	}
 	return result, nil
 }
