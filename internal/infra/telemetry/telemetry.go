@@ -46,6 +46,8 @@ type Telemetry struct {
 	MeterProvider      *sdkmetric.MeterProvider
 	Business           *Business
 	HTTPActiveRequests metric.Int64UpDownCounter
+	GRPCServerDuration metric.Float64Histogram
+	GRPCClientDuration metric.Float64Histogram
 }
 
 func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
@@ -111,6 +113,22 @@ func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("create http.server.active_requests counter: %w", err)
 	}
+	grpcServerDuration, err := meter.Float64Histogram(
+		"rpc.server.duration",
+		metric.WithDescription("Duration of inbound gRPC calls."),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create rpc.server.duration histogram: %w", err)
+	}
+	grpcClientDuration, err := meter.Float64Histogram(
+		"rpc.client.duration",
+		metric.WithDescription("Duration of outbound gRPC calls."),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create rpc.client.duration histogram: %w", err)
+	}
 
 	logger := newLogger(cfg)
 
@@ -134,6 +152,8 @@ func New(cfg config.Config) (*Telemetry, func(context.Context) error, error) {
 			tripsCompleted: tripsCompleted,
 		},
 		HTTPActiveRequests: httpActiveRequests,
+		GRPCServerDuration: grpcServerDuration,
+		GRPCClientDuration: grpcClientDuration,
 	}, shutdown, nil
 }
 

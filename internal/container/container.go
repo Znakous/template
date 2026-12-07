@@ -2,24 +2,38 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
+	googlegrpc "google.golang.org/grpc"
+
 	"github.com/Znakous/template/internal/config"
+	"github.com/Znakous/template/internal/events/tripcommand"
+	"github.com/Znakous/template/internal/events/tripcompleted"
 	"github.com/Znakous/template/internal/gateway/push"
+	grpcx "github.com/Znakous/template/internal/grpc"
+	positiongrpc "github.com/Znakous/template/internal/grpc/positions"
+	creategrpc "github.com/Znakous/template/internal/grpc/trip/create"
+	finishgrpc "github.com/Znakous/template/internal/grpc/trip/finish"
+	getgrpc "github.com/Znakous/template/internal/grpc/trip/get"
 	httpx "github.com/Znakous/template/internal/http"
 	healthh "github.com/Znakous/template/internal/http/health"
 	positionhttp "github.com/Znakous/template/internal/http/positions"
 	createh "github.com/Znakous/template/internal/http/trip/create"
 	finishh "github.com/Znakous/template/internal/http/trip/finish"
 	geth "github.com/Znakous/template/internal/http/trip/get"
+	"github.com/Znakous/template/internal/infra/kafka"
 	"github.com/Znakous/template/internal/infra/postgres"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
 	"github.com/Znakous/template/internal/infra/telemetry"
+	"github.com/Znakous/template/internal/positionstream"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
 	repoPosition "github.com/Znakous/template/internal/repository/position"
+	repoProcessedCommand "github.com/Znakous/template/internal/repository/processedcommand"
 	repoHistory "github.com/Znakous/template/internal/repository/status_history"
 	repoTrip "github.com/Znakous/template/internal/repository/trip"
 	positiontelemetry "github.com/Znakous/template/internal/telemetry"
@@ -33,9 +47,11 @@ import (
 type Container struct {
 	Logger          *slog.Logger
 	Handler         http.Handler
+	GRPCServer      *googlegrpc.Server
 	ShutdownTimeout time.Duration
 	close           func()
 	stopBackground  func(context.Context) error
+	stopStreams     func()
 }
 
 func (c *Container) Close() {
@@ -51,46 +67,105 @@ func (c *Container) StopBackground(ctx context.Context) error {
 	return c.stopBackground(ctx)
 }
 
+func (c *Container) StopStreams() {
+	if c.stopStreams != nil {
+		c.stopStreams()
+	}
+}
+
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	tel, shutdownTelemetry, err := telemetry.New(cfg)
 	if err != nil {
 		return nil, err
 	}
 	logger := tel.Logger
+	var (
+		initialized bool
+		closeOnce   sync.Once
+		closers     []func()
+	)
+	cleanup := func() {
+		closeOnce.Do(func() {
+			for i := len(closers) - 1; i >= 0; i-- {
+				closers[i]()
+			}
+		})
+	}
+	defer func() {
+		if !initialized {
+			cleanup()
+		}
+	}()
+	closers = append(closers, func() {
+		_ = shutdownTelemetry(context.Background())
+	})
+
 	databaseTracer, err := telemetry.NewDBQueryTracer()
 	if err != nil {
-		_ = shutdownTelemetry(context.Background())
 		return nil, err
 	}
 
 	pool, err := postgres.NewPool(ctx, cfg, databaseTracer)
 	if err != nil {
-		_ = shutdownTelemetry(context.Background())
 		return nil, err
 	}
+	closers = append(closers, pool.Close)
 
 	transactions := transaction.New(pool, cfg.DatabaseQueryTimeout)
 	tripRepo := repoTrip.New(pool)
 	idempotencyRepo := repoIdempotency.New(pool)
 	historyRepo := repoHistory.New(pool)
 	positionRepo := repoPosition.New(pool)
+	positionStreams := positionstream.New()
+	closers = append(closers, positionStreams.Close)
 
-	createUC := createu.New(transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger)
 	getUC := getu.New(tripRepo, cfg.DatabaseQueryTimeout)
-	finishUC := finishu.New(transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger)
+	kafkaMetrics, err := positiontelemetry.NewKafkaMetrics()
+	if err != nil {
+		return nil, fmt.Errorf("initialize Kafka metrics: %w", err)
+	}
+	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, kafkaMetrics)
+	closers = append(closers, func() {
+		if err := kafkaProducer.Close(); err != nil {
+			logger.Error("close Kafka producer", "error", err)
+		}
+	})
+	completedEvents := tripcompleted.NewPublisher(kafkaProducer, cfg.TripEventsTopic, kafkaMetrics)
+	finishUC := finishu.New(
+		transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
+		completedEvents, positionStreams,
+	)
 	positionMetrics, err := positiontelemetry.NewPositionMetrics()
 	if err != nil {
-		pool.Close()
-		_ = shutdownTelemetry(context.Background())
 		return nil, fmt.Errorf("initialize position metrics: %w", err)
 	}
-	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics)
+	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics, positionStreams)
 
-	pushClient, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-	if err != nil {
-		pool.Close()
-		_ = shutdownTelemetry(context.Background())
-		return nil, fmt.Errorf("initialize push service client: %w", err)
+	var pushClient positions.PositionRequester
+	var closePushClient func()
+	switch cfg.PushTransport {
+	case "http":
+		client, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("initialize HTTP push client: %w", err)
+		}
+		pushClient = client
+		closePushClient = client.Close
+		closers = append(closers, closePushClient)
+	case "grpc":
+		client, err := push.NewGRPCClient(cfg.PushGRPCAddr, cfg.PushRequestTimeout, logger, tel.GRPCClientDuration)
+		if err != nil {
+			return nil, fmt.Errorf("initialize gRPC push client: %w", err)
+		}
+		pushClient = client
+		closePushClient = func() {
+			if err := client.Close(); err != nil {
+				logger.Error("close gRPC push client", "error", err)
+			}
+		}
+		closers = append(closers, closePushClient)
+	default:
+		return nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
 	}
 	positionPool, err := positions.New(
 		positionUC,
@@ -105,17 +180,39 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		cfg.PushRequestTimeout,
 	)
 	if err != nil {
-		pushClient.Close()
-		pool.Close()
-		_ = shutdownTelemetry(context.Background())
 		return nil, fmt.Errorf("initialize position worker pool: %w", err)
 	}
+	createUC := createu.New(
+		transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
+		repoProcessedCommand.New(pool),
+	)
+	commandConsumer, err := kafka.NewConsumer(
+		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers,
+		cfg.BrokerRequestTimeout, kafkaMetrics, logger,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Kafka command consumer: %w", err)
+	}
+	closers = append(closers, func() {
+		if err := commandConsumer.Close(); err != nil {
+			logger.Error("close Kafka consumer", "error", err)
+		}
+	})
 	if err := positionPool.Start(ctx); err != nil {
-		pushClient.Close()
-		pool.Close()
-		_ = shutdownTelemetry(context.Background())
 		return nil, fmt.Errorf("start position worker pool: %w", err)
 	}
+	commandHandler := tripcommand.NewConsumer(createUC, kafkaMetrics)
+	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(kafkaProducer, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
+	consumerCtx, cancelConsumer := context.WithCancel(ctx)
+	consumerDone := make(chan error, 1)
+	go func() {
+		err := commandConsumer.Run(consumerCtx, commandHandler.Handle, deadLetterPublisher.Publish)
+		if err != nil {
+			logger.Error("Kafka command consumer stopped", "error", err)
+		}
+		consumerDone <- err
+	}()
+	closers = append(closers, cancelConsumer)
 
 	readiness := postgres.NewReadiness(pool, cfg.DatabaseQueryTimeout)
 
@@ -127,15 +224,48 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, positionHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
 
-	return &Container{
+	createGRPCHandler := creategrpc.New(createUC)
+	getGRPCHandler := getgrpc.New(getUC)
+	finishGRPCHandler := finishgrpc.New(finishUC)
+	positionGRPCHandler := positiongrpc.New(positionUC, positionPool, positionStreams, getUC)
+	grpcServer := grpcx.NewRPCServer(
+		createGRPCHandler,
+		getGRPCHandler,
+		finishGRPCHandler,
+		positionGRPCHandler,
+		logger,
+		tel.TracerProvider,
+		tel.GRPCServerDuration,
+	)
+
+	container := &Container{
 		Logger:          logger,
 		Handler:         handler,
+		GRPCServer:      grpcServer,
 		ShutdownTimeout: cfg.ShutdownTimeout,
-		stopBackground:  positionPool.Stop,
 		close: func() {
-			pushClient.Close()
-			pool.Close()
-			_ = shutdownTelemetry(context.Background())
+			cleanup()
 		},
-	}, nil
+		stopBackground: func(stopCtx context.Context) error {
+			positionStreams.Close()
+			cancelConsumer()
+			var stopErr error
+			select {
+			case err := <-consumerDone:
+				stopErr = err
+			case <-stopCtx.Done():
+				stopErr = stopCtx.Err()
+				commandConsumer.ForceStop()
+				<-consumerDone
+			}
+			positionErr := positionPool.Stop(stopCtx)
+			if stopErr != nil || positionErr != nil {
+				return fmt.Errorf("stop background services: %w", errors.Join(stopErr, positionErr))
+			}
+			return nil
+		},
+		stopStreams: positionStreams.Close,
+	}
+	initialized = true
+	return container, nil
 }
