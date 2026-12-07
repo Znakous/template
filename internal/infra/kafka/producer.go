@@ -17,6 +17,7 @@ type Header = kafkago.Header
 
 type Producer struct {
 	writer  *kafkago.Writer
+	timeout time.Duration
 	metrics interface {
 		PublishDuration(context.Context, string, time.Duration)
 	}
@@ -24,6 +25,7 @@ type Producer struct {
 
 func NewProducer(
 	brokers []string,
+	requestTimeout time.Duration,
 	metrics interface {
 		PublishDuration(context.Context, string, time.Duration)
 	},
@@ -34,11 +36,14 @@ func NewProducer(
 			Balancer:     &kafkago.Hash{},
 			RequiredAcks: kafkago.RequireAll,
 		},
+		timeout: requestTimeout,
 		metrics: metrics,
 	}
 }
 
 func (p *Producer) Publish(ctx context.Context, message Message) error {
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
 	ctx, span := otel.Tracer("github.com/Znakous/template/internal/infra/kafka").Start(
 		ctx,
 		"publish",

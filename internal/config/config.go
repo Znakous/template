@@ -38,6 +38,7 @@ type Config struct {
 	TripCommandsDLQTopic    string
 	ConsumerGroup           string
 	CommandConsumerWorkers  int
+	BrokerRequestTimeout    time.Duration
 
 	OTELServiceName          string
 	OTELExporterOTLPEndpoint string
@@ -143,6 +144,9 @@ func Load() (Config, error) {
 	if cfg.ConsumerGroup, err = required("CONSUMER_GROUP"); err != nil {
 		return Config{}, err
 	}
+	if cfg.BrokerRequestTimeout, err = optionalDuration("BROKER_REQUEST_TIMEOUT", 2*time.Second); err != nil {
+		return Config{}, err
+	}
 	cfg.CommandConsumerWorkers = 4
 	if value := strings.TrimSpace(os.Getenv("COMMAND_CONSUMER_WORKERS")); value != "" {
 		cfg.CommandConsumerWorkers, err = strconv.Atoi(value)
@@ -191,6 +195,13 @@ func requiredDuration(name string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a positive duration", name)
 	}
 	return parsed, nil
+}
+
+func optionalDuration(name string, fallback time.Duration) (time.Duration, error) {
+	if strings.TrimSpace(os.Getenv(name)) == "" {
+		return fallback, nil
+	}
+	return requiredDuration(name)
 }
 
 func requiredInt32(name string) (int32, error) {

@@ -73,6 +73,24 @@ func TestServerInterceptorsRecoverTraceAndRecordMetrics(t *testing.T) {
 	}
 }
 
+func TestRequestLogLevel(t *testing.T) {
+	for _, test := range []struct {
+		code codes.Code
+		want slog.Level
+	}{
+		{code: codes.OK, want: slog.LevelInfo},
+		{code: codes.InvalidArgument, want: slog.LevelWarn},
+		{code: codes.NotFound, want: slog.LevelWarn},
+		{code: codes.DeadlineExceeded, want: slog.LevelWarn},
+		{code: codes.ResourceExhausted, want: slog.LevelWarn},
+		{code: codes.Internal, want: slog.LevelError},
+	} {
+		if got := requestLogLevel(test.code); got != test.want {
+			t.Errorf("requestLogLevel(%s) = %s, want %s", test.code, got, test.want)
+		}
+	}
+}
+
 func TestUnaryClientMetricsRecordsDurationAndAttributes(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))

@@ -105,15 +105,25 @@ func (i *serverInterceptors) finish(ctx context.Context, span trace.Span, method
 	}
 	span.End()
 
-	level := slog.LevelInfo
-	if code != codes.OK {
-		level = slog.LevelError
-	}
+	level := requestLogLevel(code)
 	i.logger.Log(ctx, level, "gRPC request handled",
 		"method", method,
 		"status", code.String(),
 		"duration_ms", time.Since(started).Milliseconds(),
 	)
+}
+
+func requestLogLevel(code codes.Code) slog.Level {
+	switch code {
+	case codes.OK:
+		return slog.LevelInfo
+	case codes.InvalidArgument, codes.NotFound, codes.AlreadyExists, codes.FailedPrecondition,
+		codes.Canceled, codes.DeadlineExceeded, codes.ResourceExhausted,
+		codes.Unauthenticated, codes.PermissionDenied, codes.OutOfRange, codes.Aborted:
+		return slog.LevelWarn
+	default:
+		return slog.LevelError
+	}
 }
 
 func UnaryClientMetrics(duration metric.Float64Histogram) grpc.UnaryClientInterceptor {

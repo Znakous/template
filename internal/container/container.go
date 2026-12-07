@@ -124,7 +124,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka metrics: %w", err)
 	}
-	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers, kafkaMetrics)
+	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, kafkaMetrics)
 	closers = append(closers, func() {
 		if err := kafkaProducer.Close(); err != nil {
 			logger.Error("close Kafka producer", "error", err)
@@ -187,7 +187,8 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		repoProcessedCommand.New(pool),
 	)
 	commandConsumer, err := kafka.NewConsumer(
-		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers, kafkaMetrics,
+		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers,
+		cfg.BrokerRequestTimeout, kafkaMetrics, logger,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka command consumer: %w", err)
@@ -254,6 +255,8 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 				stopErr = err
 			case <-stopCtx.Done():
 				stopErr = stopCtx.Err()
+				commandConsumer.ForceStop()
+				<-consumerDone
 			}
 			positionErr := positionPool.Stop(stopCtx)
 			if stopErr != nil || positionErr != nil {

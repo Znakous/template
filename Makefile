@@ -65,6 +65,7 @@ docker:
 	docker run -d \
       --name trip-service \
       -p 8080:8080 \
+	-p 9091:9091 \
       --env-file .env \
       --add-host=host.docker.internal:host-gateway \
       trip-service:latest

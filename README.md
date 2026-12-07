@@ -21,11 +21,12 @@ POSITION_WORKERS=4
 POSITION_QUEUE_SIZE=100
 PUSH_HTTP_URL=http://localhost:8090
 PUSH_REQUEST_TIMEOUT=1s
+BROKER_REQUEST_TIMEOUT=2s
 make run
 ```
 
 `PUSH_TRANSPORT` выбирает клиента для Push Service: `http` (по умолчанию) или `grpc`.
-Для `grpc` укажите `PUSH_GRPC_ADDR` вместо `PUSH_HTTP_URL`.
+Для gRPC установите `PUSH_TRANSPORT=grpc` и укажите `PUSH_GRPC_ADDR` вместо `PUSH_HTTP_URL`.
 
 в задании просили описать почему такое выбрал - идейно лучше иметь 2 варианта, чем один но в жизни ситуацию когда имеем 2 api у одного сервиса представить трудно.
 Единственное, что могу придумать - если есть производительный grpc и http для "дебага", если условно на той стороне всё никак не может десериализоваться и хочется понять кто дурак
@@ -174,8 +175,9 @@ flowchart TD
 - `tripgo.consumer.lag` — lag consumer-а
 
 Рост lag означает, что consumer не успевает за топиком; `dlq` показывает
-сообщения, которые не удалось обработать, а `error` у событий — потерю события
-до внедрения transactional outbox.
+сообщения, которые не удалось обработать. `error` у событий означает, что
+producer получил ошибку публикации: событие может не попасть в Kafka, а при
+потере подтверждения после записи результат публикации неопределён.
 
 Пример команды (ключ `driver_id` <- порядок событий по водителю важен)
 
@@ -205,6 +207,10 @@ Kafka:
 `tripgo.events.published{event_type="trip.completed",result="error"}` и логируется,
 но повторная отправка этого события не запускается. (не делал намеренно так как в условии outbox кажется следующая лаба)
 
+Если broker подтвердил запись, но сервис не получил подтверждение, результат
+публикации неопределён: событие могло попасть в топик. В этом случае метрика
+будет отмечена как `error`, повторной отправки не будет.
+
 
 убить
 ```sh
@@ -222,9 +228,12 @@ make test-integration
 ```
 
 Докер
+При использовании хостовых PostgreSQL, брокера или Push Service надо в `.env`
+адрес `host.docker.internal` вместо `localhost`
 ```sh
 docker build -t trip-service:latest .
-docker run -d --env-file .env -p 8080:8080 -p 9091:9091 trip-service
+docker run -d --env-file .env -p 8080:8080 -p 9091:9091 \
+  --add-host=host.docker.internal:host-gateway trip-service
 ```
 
 ## вопросы

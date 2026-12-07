@@ -3,6 +3,7 @@ package positions_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -53,6 +54,7 @@ func TestAddPositionErrorCodes(t *testing.T) {
 		{&tripv1.AddPositionRequest{TripId: "bad"}, nil, codes.InvalidArgument},
 		{&tripv1.AddPositionRequest{TripId: tripID.String()}, nil, codes.InvalidArgument},
 		{&tripv1.AddPositionRequest{TripId: tripID.String(), Coordinates: &tripv1.Coordinates{Latitude: 91, Longitude: 37}}, nil, codes.InvalidArgument},
+		{&tripv1.AddPositionRequest{TripId: tripID.String(), Coordinates: &tripv1.Coordinates{Latitude: math.NaN(), Longitude: 37}}, nil, codes.InvalidArgument},
 		{validPositionRequest(tripID), trip.ErrTripNotFound, codes.NotFound},
 		{validPositionRequest(tripID), errors.New("db failed"), codes.Internal},
 	}
@@ -97,6 +99,15 @@ func TestListPositionsErrorCodes(t *testing.T) {
 	_, err := grpcpositions.New(mock, nil, nil, nil).ListPositions(context.Background(), &tripv1.ListPositionsRequest{TripId: "bad"})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("invalid UUID code = %v", status.Code(err))
+	}
+	for _, req := range []*tripv1.ListPositionsRequest{
+		{TripId: uuid.NewString(), From: &timestamppb.Timestamp{Seconds: 0, Nanos: 1_000_000_000}},
+		{TripId: uuid.NewString(), To: &timestamppb.Timestamp{Seconds: 0, Nanos: 1_000_000_000}},
+	} {
+		_, err := grpcpositions.New(mock, nil, nil, nil).ListPositions(context.Background(), req)
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid range timestamp code = %v, want %v", status.Code(err), codes.InvalidArgument)
+		}
 	}
 	for _, tt := range []struct {
 		err  error

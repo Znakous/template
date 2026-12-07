@@ -144,13 +144,15 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create Kafka metrics: %v", err)
 	}
-	dlqProducer := kafkainfra.NewProducer([]string{broker}, consumerMetrics)
+	dlqProducer := kafkainfra.NewProducer([]string{broker}, 2*time.Second, consumerMetrics)
 	t.Cleanup(func() {
 		if err := dlqProducer.Close(); err != nil {
 			t.Errorf("close DLQ producer: %v", err)
 		}
 	})
-	commandConsumer, err := kafkainfra.NewConsumer([]string{broker}, topic, "trip-service-integration", 2, consumerMetrics)
+	commandConsumer, err := kafkainfra.NewConsumer(
+		[]string{broker}, topic, "trip-service-integration", 2, 2*time.Second, consumerMetrics, logger,
+	)
 	if err != nil {
 		t.Fatalf("create consumer: %v", err)
 	}

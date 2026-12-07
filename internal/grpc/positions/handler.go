@@ -59,7 +59,7 @@ func validateAddPositionRequest(req *tripv1.AddPositionRequest) (uuid.UUID, erro
 	}
 	latitude := req.GetCoordinates().GetLatitude()
 	longitude := req.GetCoordinates().GetLongitude()
-	if latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180 {
+	if !(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
 		return uuid.Nil, grpcdomainerror.Status(&trip.ValidationError{Field: "coordinates", Message: "latitude or longitude is out of range"})
 	}
 
@@ -79,6 +79,12 @@ func (h *Handler) ListPositions(ctx context.Context, req *tripv1.ListPositionsRe
 	tripID, err := grpcconvert.ParseUUID(req.GetTripId(), "trip_id")
 	if err != nil {
 		return nil, err
+	}
+	if from := req.GetFrom(); from != nil && !from.IsValid() {
+		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "from", Message: "must be a valid timestamp"})
+	}
+	if to := req.GetTo(); to != nil && !to.IsValid() {
+		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "to", Message: "must be a valid timestamp"})
 	}
 	positions, err := h.positions.List(ctx, tripID)
 	if err != nil {
