@@ -1,3 +1,4 @@
+//go:generate go tool mockgen -source publisher.go -destination mocks_test.go -package tripcompleted -mock_names messagePublisher=MockmessagePublisher,metrics=Mockmetrics
 package tripcompleted
 
 import (

@@ -1,3 +1,4 @@
+//go:generate go tool mockgen -source consumer.go -destination consumer_mocks_test.go -package tripcommand -mock_names tripCreator=MocktripCreator,metrics=Mockmetrics
 package tripcommand
 
 import (

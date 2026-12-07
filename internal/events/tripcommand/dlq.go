@@ -1,3 +1,4 @@
+//go:generate go tool mockgen -source dlq.go -destination dlq_mocks_test.go -package tripcommand -mock_names messagePublisher=MockmessagePublisher
 package tripcommand
 
 import (

@@ -1,3 +1,4 @@
+//go:generate go tool mockgen -source contract.go -destination ../../grpc/positions/mocks_test.go -package positions_test -mock_names Usecase=Mockusecase,Canceller=Mockcanceller
 package positions
 
 import (

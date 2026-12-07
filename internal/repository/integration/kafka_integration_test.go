@@ -115,16 +115,22 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	broker, stopRedpanda := startRedpanda(t)
 	t.Cleanup(stopRedpanda)
 
-	const topic = "trip.commands.v1"
-	conn, err := kafkago.DialLeader(ctx, "tcp", broker, topic, 0)
-	if err == nil {
-		_ = conn.Close()
-	} else {
-		conn, dialErr := kafkago.DialContext(ctx, "tcp", broker)
-		if dialErr != nil {
-			t.Fatalf("dial Kafka: %v", dialErr)
-		}
-		_ = conn.Close()
+	const (
+		topic    = "trip.commands.v1"
+		dlqTopic = "trip.commands.v1.dlq"
+	)
+	conn, err := kafkago.DialContext(ctx, "tcp", broker)
+	if err != nil {
+		t.Fatalf("dial Kafka: %v", err)
+	}
+	if err := conn.CreateTopics(
+		kafkago.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1},
+		kafkago.TopicConfig{Topic: dlqTopic, NumPartitions: 1, ReplicationFactor: 1},
+	); err != nil {
+		t.Fatalf("create Kafka test topics: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close Kafka connection: %v", err)
 	}
 
 	transactions := transaction.New(pool, 3*time.Second)
@@ -141,17 +147,29 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create Kafka metrics: %v", err)
 	}
+	dlqProducer := kafkainfra.NewProducer([]string{broker}, consumerMetrics)
+	t.Cleanup(func() {
+		if err := dlqProducer.Close(); err != nil {
+			t.Errorf("close DLQ producer: %v", err)
+		}
+	})
 	commandConsumer, err := kafkainfra.NewConsumer([]string{broker}, topic, "trip-service-integration", 2, consumerMetrics)
 	if err != nil {
 		t.Fatalf("create consumer: %v", err)
 	}
 	t.Cleanup(func() { _ = commandConsumer.Close() })
 	handler := tripcommand.NewConsumer(create, consumerMetrics)
+	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(
+		dlqProducer,
+		dlqTopic,
+		logger,
+		consumerMetrics,
+	)
 	consumerCtx, stopConsumer := context.WithCancel(ctx)
 	t.Cleanup(stopConsumer)
 	done := make(chan error, 1)
 	go func() {
-		done <- commandConsumer.Run(consumerCtx, handler.Handle, nil)
+		done <- commandConsumer.Run(consumerCtx, handler.Handle, deadLetterPublisher.Publish)
 	}()
 
 	commandID, userID, driverID := uuid.New(), uuid.New(), uuid.New()
@@ -165,27 +183,65 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := &kafkago.Writer{Addr: kafkago.TCP(broker), Topic: topic, RequiredAcks: kafkago.RequireAll}
-	if err := writer.WriteMessages(ctx, kafkago.Message{
-		Key: []byte(driverID.String()), Value: payload,
-		Headers: []kafkago.Header{{Key: "content-type", Value: []byte("application/json")}},
-	}); err != nil {
+	badPayload := []byte("{")
+	if err := writer.WriteMessages(ctx,
+		kafkago.Message{
+			Key: []byte(driverID.String()), Value: badPayload,
+			Headers: []kafkago.Header{{Key: "content-type", Value: []byte("application/json")}},
+		},
+		kafkago.Message{
+			Key: []byte(driverID.String()), Value: payload,
+			Headers: []kafkago.Header{{Key: "content-type", Value: []byte("application/json")}},
+		},
+	); err != nil {
 		t.Fatalf("publish command: %v", err)
 	}
 	_ = writer.Close()
 
+	tripCreated := false
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		var count int
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM trips WHERE driver_id = $1`, driverID).Scan(&count); err == nil && count == 1 {
+			tripCreated = true
 			stopConsumer()
 			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("stop Kafka consumer: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatalf("wait for Kafka consumer shutdown: %v", ctx.Err())
 			}
-			return
+			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	stopConsumer()
-	t.Fatal("trip was not created from Kafka command")
+	if !tripCreated {
+		t.Fatal("valid command after invalid message did not create a trip")
+	}
+
+	dlqReader := kafkago.NewReader(kafkago.ReaderConfig{
+		Brokers: []string{broker}, Topic: dlqTopic, Partition: 0,
+		MinBytes: 1, MaxBytes: 10e6, MaxWait: time.Second,
+	})
+	defer dlqReader.Close()
+	dlqCtx, cancelDLQ := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelDLQ()
+	dlqMessage, err := dlqReader.FetchMessage(dlqCtx)
+	if err != nil {
+		t.Fatalf("read DLQ message: %v", err)
+	}
+	headers := make(map[string]string, len(dlqMessage.Headers))
+	for _, header := range dlqMessage.Headers {
+		headers[header.Key] = string(header.Value)
+	}
+	if dlqMessage.Topic != dlqTopic || string(dlqMessage.Key) != driverID.String() ||
+		string(dlqMessage.Value) != string(badPayload) ||
+		headers["content-type"] != "application/json" ||
+		headers["dlq.reason"] == "" || headers["dlq.error"] == "" ||
+		headers["dlq.original_topic"] != topic || headers["dlq.original_partition"] == "" ||
+		headers["dlq.original_offset"] == "" || headers["dlq.occurred_at"] == "" {
+		t.Fatalf("unexpected DLQ message: %+v headers=%v", dlqMessage, headers)
+	}
 }

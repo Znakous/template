@@ -32,9 +32,15 @@ func TestPublishCompleted(t *testing.T) {
 				t.Errorf("unexpected key/topic: %q %q", message.Key, message.Topic)
 			}
 			var event struct {
-				EventID   string `json:"event_id"`
-				EventType string `json:"event_type"`
-				TripID    string `json:"trip_id"`
+				EventID    string    `json:"event_id"`
+				EventType  string    `json:"event_type"`
+				TripID     string    `json:"trip_id"`
+				UserID     string    `json:"user_id"`
+				DriverID   string    `json:"driver_id"`
+				Price      int64     `json:"price"`
+				StartedAt  time.Time `json:"started_at"`
+				FinishedAt time.Time `json:"finished_at"`
+				OccurredAt time.Time `json:"occurred_at"`
 			}
 			if err := json.Unmarshal(message.Value, &event); err != nil {
 				t.Fatalf("decode event: %v", err)
@@ -43,7 +49,13 @@ func TestPublishCompleted(t *testing.T) {
 			for _, header := range message.Headers {
 				headers[header.Key] = string(header.Value)
 			}
-			if event.EventID == "" || event.EventType != "trip.completed" || event.TripID != tripID.String() ||
+			if _, err := uuid.Parse(event.EventID); err != nil {
+				t.Errorf("event_id is not a UUID: %q", event.EventID)
+			}
+			if event.EventType != "trip.completed" || event.TripID != tripID.String() ||
+				event.UserID != input.UserID.String() || event.DriverID != input.DriverID.String() ||
+				event.Price != input.Price || !event.StartedAt.Equal(input.StartedAt) ||
+				!event.FinishedAt.Equal(finishedAt) || event.OccurredAt.IsZero() ||
 				headers["event_id"] != event.EventID || headers["event_type"] != event.EventType ||
 				headers["content-type"] != "application/json" {
 				t.Errorf("unexpected event or headers: event=%+v headers=%+v", event, headers)

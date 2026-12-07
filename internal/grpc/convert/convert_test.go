@@ -87,6 +87,39 @@ func TestCreateTripInputConversion(t *testing.T) {
 	}
 }
 
+func TestAddPositionInputConversion(t *testing.T) {
+	tripID := uuid.New()
+	recordedAt := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	req := &tripv1.AddPositionRequest{
+		TripId:      tripID.String(),
+		Coordinates: &tripv1.Coordinates{Latitude: 59.9, Longitude: 30.3},
+		RecordedAt:  timestamppb.New(recordedAt),
+	}
+	got := AddPositionInput(req, tripID)
+	if got.TripID != tripID || got.Latitude != 59.9 || got.Longitude != 30.3 ||
+		!got.RecordedAt.Equal(recordedAt) {
+		t.Fatalf("AddPositionInput() = %+v", got)
+	}
+
+	zero := timestamppb.New(time.Time{})
+	got = AddPositionInput(&tripv1.AddPositionRequest{
+		Coordinates: &tripv1.Coordinates{},
+		RecordedAt:  zero,
+	}, tripID)
+	if !got.RecordedAt.IsZero() {
+		t.Fatalf("zero timestamp converted to %v", got.RecordedAt)
+	}
+
+	before := time.Now().UTC()
+	got = AddPositionInput(&tripv1.AddPositionRequest{
+		Coordinates: &tripv1.Coordinates{},
+	}, tripID)
+	after := time.Now().UTC()
+	if got.RecordedAt.Before(before) || got.RecordedAt.After(after) {
+		t.Fatalf("nil timestamp default = %v, want between %v and %v", got.RecordedAt, before, after)
+	}
+}
+
 func TestTimestampOrNil(t *testing.T) {
 	at := time.Unix(100, 0).UTC()
 	got := TimestampOrNil(&at)

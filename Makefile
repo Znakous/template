@@ -3,7 +3,7 @@
 
 export
 
-.PHONY: migrate migrate-down migrate-status run test test-integration lint generate-openapi check healthcheck new-migration generate-proto
+.PHONY: migrate migrate-down migrate-status run test test-integration lint generate generate-openapi check healthcheck new-migration generate-proto
 
 migrate:
 	go tool goose -dir ./migrations postgres "$(DATABASE_URL)" up
@@ -26,6 +26,8 @@ test-integration:
 
 lint:
 	golangci-lint run
+
+generate: generate-proto generate-openapi
 
 check:
 	sh tools/check.sh

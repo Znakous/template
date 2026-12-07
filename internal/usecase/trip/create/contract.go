@@ -1,4 +1,5 @@
 //go:generate go tool mockgen -source ${GOFILE} -destination mocks_test.go -package ${GOPACKAGE}_test
+//go:generate go tool mockgen -source ${GOFILE} -destination ../../../repository/integration/create_mocks_test.go -package integration -mock_names metrics=MocktripCreateMetrics
 package create
 
 import (

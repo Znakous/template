@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package tripgo.trip.v1;
 
-option go_package = "github.com/example/tripgo/gen/trip/v1;tripv1";
+option go_package = "github.com/Znakous/template/internal/generated/trip/v1;tripv1";
 
 import "google/protobuf/timestamp.proto";
 

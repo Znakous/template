@@ -707,7 +707,7 @@ const file_trip_v1_trip_service_proto_rawDesc = "" +
 	"\n" +
 	"FinishTrip\x12!.tripgo.trip.v1.FinishTripRequest\x1a\x14.tripgo.trip.v1.Trip\x12K\n" +
 	"\vAddPosition\x12\".tripgo.trip.v1.AddPositionRequest\x1a\x18.tripgo.trip.v1.Position\x12\\\n" +
-	"\rListPositions\x12$.tripgo.trip.v1.ListPositionsRequest\x1a%.tripgo.trip.v1.ListPositionsResponseB.Z,github.com/example/tripgo/gen/trip/v1;tripv1b\x06proto3"
+	"\rListPositions\x12$.tripgo.trip.v1.ListPositionsRequest\x1a%.tripgo.trip.v1.ListPositionsResponseB?Z=github.com/Znakous/template/internal/generated/trip/v1;tripv1b\x06proto3"
 
 var (
 	file_trip_v1_trip_service_proto_rawDescOnce sync.Once
