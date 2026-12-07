@@ -30,6 +30,7 @@ import (
 	"github.com/Znakous/template/internal/infra/postgres"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
 	"github.com/Znakous/template/internal/infra/telemetry"
+	"github.com/Znakous/template/internal/positionstream"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
 	repoPosition "github.com/Znakous/template/internal/repository/position"
 	repoProcessedCommand "github.com/Znakous/template/internal/repository/processedcommand"
@@ -50,6 +51,7 @@ type Container struct {
 	ShutdownTimeout time.Duration
 	close           func()
 	stopBackground  func(context.Context) error
+	stopStreams     func()
 }
 
 func (c *Container) Close() {
@@ -63,6 +65,12 @@ func (c *Container) StopBackground(ctx context.Context) error {
 		return nil
 	}
 	return c.stopBackground(ctx)
+}
+
+func (c *Container) StopStreams() {
+	if c.stopStreams != nil {
+		c.stopStreams()
+	}
 }
 
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
@@ -108,6 +116,8 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	idempotencyRepo := repoIdempotency.New(pool)
 	historyRepo := repoHistory.New(pool)
 	positionRepo := repoPosition.New(pool)
+	positionStreams := positionstream.New()
+	closers = append(closers, positionStreams.Close)
 
 	getUC := getu.New(tripRepo, cfg.DatabaseQueryTimeout)
 	kafkaMetrics, err := positiontelemetry.NewKafkaMetrics()
@@ -121,12 +131,15 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		}
 	})
 	completedEvents := tripcompleted.NewPublisher(kafkaProducer, cfg.TripEventsTopic, kafkaMetrics)
-	finishUC := finishu.New(transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger, completedEvents)
+	finishUC := finishu.New(
+		transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
+		completedEvents, positionStreams,
+	)
 	positionMetrics, err := positiontelemetry.NewPositionMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("initialize position metrics: %w", err)
 	}
-	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics)
+	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics, positionStreams)
 
 	var pushClient positions.PositionRequester
 	var closePushClient func()
@@ -213,7 +226,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	createGRPCHandler := creategrpc.New(createUC)
 	getGRPCHandler := getgrpc.New(getUC)
 	finishGRPCHandler := finishgrpc.New(finishUC)
-	positionGRPCHandler := positiongrpc.New(positionUC, positionPool)
+	positionGRPCHandler := positiongrpc.New(positionUC, positionPool, positionStreams, getUC)
 	grpcServer := grpcx.NewRPCServer(
 		createGRPCHandler,
 		getGRPCHandler,
@@ -233,6 +246,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			cleanup()
 		},
 		stopBackground: func(stopCtx context.Context) error {
+			positionStreams.Close()
 			cancelConsumer()
 			var stopErr error
 			select {
@@ -247,6 +261,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			}
 			return nil
 		},
+		stopStreams: positionStreams.Close,
 	}
 	initialized = true
 	return container, nil

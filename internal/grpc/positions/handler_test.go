@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -16,6 +18,7 @@ import (
 	tripv1 "github.com/Znakous/template/internal/generated/trip/v1"
 	grpcpositions "github.com/Znakous/template/internal/grpc/positions"
 	"github.com/Znakous/template/internal/model"
+	"github.com/Znakous/template/internal/positionstream"
 )
 
 func validPositionRequest(tripID uuid.UUID) *tripv1.AddPositionRequest {
@@ -34,7 +37,7 @@ func TestAddPositionSuccess(t *testing.T) {
 	saved := model.TripPosition{ID: 1, TripID: tripID, Latitude: 55, Longitude: 37, RecordedAt: time.Now().UTC()}
 	usecase.EXPECT().Save(gomock.Any(), gomock.Any()).Return(saved, nil)
 	canceller.EXPECT().Cancel(gomock.Any(), tripID)
-	got, err := grpcpositions.New(usecase, canceller).AddPosition(context.Background(), validPositionRequest(tripID))
+	got, err := grpcpositions.New(usecase, canceller, nil, nil).AddPosition(context.Background(), validPositionRequest(tripID))
 	if err != nil || got.GetTripId() != tripID.String() {
 		t.Fatalf("AddPosition() = %v, %v", got, err)
 	}
@@ -59,7 +62,7 @@ func TestAddPositionErrorCodes(t *testing.T) {
 		if tt.err != nil {
 			usecase.EXPECT().Save(gomock.Any(), gomock.Any()).Return(model.TripPosition{}, tt.err)
 		}
-		_, err := grpcpositions.New(usecase, nil).AddPosition(context.Background(), tt.req)
+		_, err := grpcpositions.New(usecase, nil, nil, nil).AddPosition(context.Background(), tt.req)
 		if status.Code(err) != tt.code {
 			t.Fatalf("code = %v, want %v", status.Code(err), tt.code)
 		}
@@ -82,7 +85,7 @@ func TestListPositionsSuccessFilterAndLimit(t *testing.T) {
 		To:     timestamppb.New(at),
 		Limit:  1,
 	}
-	got, err := grpcpositions.New(usecase, nil).ListPositions(context.Background(), req)
+	got, err := grpcpositions.New(usecase, nil, nil, nil).ListPositions(context.Background(), req)
 	if err != nil || len(got.GetPositions()) != 1 {
 		t.Fatalf("ListPositions() = %v, %v", got, err)
 	}
@@ -91,7 +94,7 @@ func TestListPositionsSuccessFilterAndLimit(t *testing.T) {
 func TestListPositionsErrorCodes(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mock := NewMockusecase(ctrl)
-	_, err := grpcpositions.New(mock, nil).ListPositions(context.Background(), &tripv1.ListPositionsRequest{TripId: "bad"})
+	_, err := grpcpositions.New(mock, nil, nil, nil).ListPositions(context.Background(), &tripv1.ListPositionsRequest{TripId: "bad"})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("invalid UUID code = %v", status.Code(err))
 	}
@@ -105,9 +108,127 @@ func TestListPositionsErrorCodes(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		mock := NewMockusecase(ctrl)
 		mock.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, tt.err)
-		_, err := grpcpositions.New(mock, nil).ListPositions(context.Background(), &tripv1.ListPositionsRequest{TripId: uuid.NewString()})
+		_, err := grpcpositions.New(mock, nil, nil, nil).ListPositions(context.Background(), &tripv1.ListPositionsRequest{TripId: uuid.NewString()})
 		if status.Code(err) != tt.code {
 			t.Fatalf("code = %v, want %v", status.Code(err), tt.code)
 		}
 	}
 }
+
+func TestWatchTripPositionsStreamsSavedPositions(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tripID := uuid.New()
+	hub := positionstream.New()
+	trips := NewMocktripReader(ctrl)
+	validated := make(chan struct{})
+	trips.EXPECT().Get(gomock.Any(), tripID).
+		DoAndReturn(func(context.Context, uuid.UUID) (trip.Trip, error) {
+			close(validated)
+			return trip.Trip{ID: tripID, Status: trip.StatusActive}, nil
+		})
+	handler := grpcpositions.New(NewMockusecase(ctrl), nil, hub, trips)
+	stream := newWatchStream(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- handler.WatchTripPositions(&tripv1.WatchTripPositionsRequest{TripId: tripID.String()}, stream)
+	}()
+
+	select {
+	case <-validated:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch handler did not validate the trip")
+	}
+	position := model.TripPosition{ID: 1, TripID: tripID, Latitude: 55, Longitude: 37, RecordedAt: time.Now().UTC()}
+	hub.Publish(position)
+	select {
+	case got := <-stream.sent:
+		if got.GetId() != position.ID || got.GetTripId() != tripID.String() {
+			t.Fatalf("streamed position = %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("position was not streamed")
+	}
+	hub.Finish(tripID)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("WatchTripPositions() error = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch stream did not close when trip finished")
+	}
+}
+
+func TestWatchTripPositionsRejectsCompletedTrip(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tripID := uuid.New()
+	trips := NewMocktripReader(ctrl)
+	trips.EXPECT().Get(gomock.Any(), tripID).Return(trip.Trip{ID: tripID, Status: trip.StatusCompleted}, nil)
+	handler := grpcpositions.New(NewMockusecase(ctrl), nil, positionstream.New(), trips)
+	err := handler.WatchTripPositions(
+		&tripv1.WatchTripPositionsRequest{TripId: tripID.String()},
+		newWatchStream(context.Background()),
+	)
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("status code = %v, want %v", status.Code(err), codes.FailedPrecondition)
+	}
+}
+
+func TestWatchTripPositionsStopsWhenClientDisconnects(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tripID := uuid.New()
+	hub := positionstream.New()
+	trips := NewMocktripReader(ctrl)
+	validated := make(chan struct{})
+	trips.EXPECT().Get(gomock.Any(), tripID).DoAndReturn(
+		func(context.Context, uuid.UUID) (trip.Trip, error) {
+			close(validated)
+			return trip.Trip{ID: tripID, Status: trip.StatusActive}, nil
+		},
+	)
+	handler := grpcpositions.New(NewMockusecase(ctrl), nil, hub, trips)
+	ctx, cancel := context.WithCancel(context.Background())
+	stream := newWatchStream(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- handler.WatchTripPositions(&tripv1.WatchTripPositionsRequest{TripId: tripID.String()}, stream)
+	}()
+
+	select {
+	case <-validated:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch handler did not validate the trip")
+	}
+	hub.Publish(model.TripPosition{TripID: tripID})
+	select {
+	case <-stream.sent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("position was not streamed")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("WatchTripPositions() error = %v, want context.Canceled", err)
+	}
+	goleak.VerifyNone(t)
+}
+
+type watchStream struct {
+	ctx  context.Context
+	sent chan *tripv1.Position
+}
+
+func newWatchStream(ctx context.Context) *watchStream {
+	return &watchStream{ctx: ctx, sent: make(chan *tripv1.Position, 1)}
+}
+
+func (s *watchStream) Send(position *tripv1.Position) error {
+	s.sent <- position
+	return nil
+}
+
+func (s *watchStream) SetHeader(metadata.MD) error  { return nil }
+func (s *watchStream) SendHeader(metadata.MD) error { return nil }
+func (s *watchStream) SetTrailer(metadata.MD)       {}
+func (s *watchStream) Context() context.Context     { return s.ctx }
+func (s *watchStream) SendMsg(any) error            { return nil }
+func (s *watchStream) RecvMsg(any) error            { return nil }

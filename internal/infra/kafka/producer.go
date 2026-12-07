@@ -6,6 +6,10 @@ import (
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Message = kafkago.Message
@@ -35,11 +39,25 @@ func NewProducer(
 }
 
 func (p *Producer) Publish(ctx context.Context, message Message) error {
+	ctx, span := otel.Tracer("github.com/Znakous/template/internal/infra/kafka").Start(
+		ctx,
+		"publish",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", message.Topic),
+		),
+	)
+	defer span.End()
+
+	message.Headers = newHeaderCarrier(message.Headers).Inject(ctx)
 	started := time.Now()
 	defer func() {
 		p.metrics.PublishDuration(ctx, message.Topic, time.Since(started))
 	}()
 	if err := p.writer.WriteMessages(ctx, message); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, err.Error())
 		return fmt.Errorf("write Kafka message to %q: %w", message.Topic, err)
 	}
 	return nil

@@ -19,6 +19,7 @@ type Usecase struct {
 	metrics        metrics
 	logger         *slog.Logger
 	eventPublisher completionEventPublisher
+	streams        tripFinishedNotifier
 }
 
 func New(
@@ -28,18 +29,18 @@ func New(
 	queryTimeout time.Duration,
 	metrics metrics,
 	logger *slog.Logger,
-	eventPublishers ...completionEventPublisher,
+	eventPublisher completionEventPublisher,
+	streams tripFinishedNotifier,
 ) *Usecase {
 	usecase := &Usecase{
-		transactions: transactions,
-		trips:        trips,
-		history:      history,
-		queryTimeout: queryTimeout,
-		metrics:      metrics,
-		logger:       logger,
-	}
-	if len(eventPublishers) > 0 {
-		usecase.eventPublisher = eventPublishers[0]
+		transactions:   transactions,
+		trips:          trips,
+		history:        history,
+		queryTimeout:   queryTimeout,
+		metrics:        metrics,
+		logger:         logger,
+		eventPublisher: eventPublisher,
+		streams:        streams,
 	}
 	return usecase
 }
@@ -67,6 +68,9 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 	}
 	u.metrics.TripCompleted(ctx)
 	u.logger.Info("trip completed", "trip_id", result.ID.String())
+	if u.streams != nil {
+		u.streams.Finish(result.ID)
+	}
 	if u.eventPublisher != nil {
 		if err := u.eventPublisher.PublishCompleted(ctx, result); err != nil {
 			u.logger.Error("publish trip.completed event failed", "trip_id", result.ID.String(), "error", err)

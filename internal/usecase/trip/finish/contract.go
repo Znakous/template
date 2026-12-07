@@ -30,4 +30,8 @@ type (
 	completionEventPublisher interface {
 		PublishCompleted(ctx context.Context, t trip.Trip) error
 	}
+
+	tripFinishedNotifier interface {
+		Finish(tripID uuid.UUID)
+	}
 )

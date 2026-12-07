@@ -116,27 +116,41 @@ func (c *Consumer) processPartition(
 		}
 
 		parallel <- struct{}{}
-		err := handle(workCtx, message)
+		err := c.processMessage(workCtx, message, handle, onFailure)
 		if err != nil {
-			if onFailure == nil {
-				<-parallel
-				fail(fmt.Errorf("process Kafka message: %w", err))
-				return
-			}
-			if dlqErr := onFailure(workCtx, message, err); dlqErr != nil {
-				<-parallel
-				fail(errors.Join(fmt.Errorf("process Kafka message: %w", err), fmt.Errorf("publish to DLQ: %w", dlqErr)))
-				return
-			}
-		}
-		if err := c.reader.CommitMessages(workCtx, message); err != nil {
 			<-parallel
-			fail(fmt.Errorf("commit Kafka message offset: %w", err))
+			fail(err)
 			return
 		}
-		c.metrics.ConsumerLag(workCtx, c.reader.Stats().Lag)
 		<-parallel
 	}
+}
+
+func (c *Consumer) processMessage(
+	ctx context.Context,
+	message Message,
+	handle Handler,
+	onFailure FailureHandler,
+) error {
+	messageCtx, span := startConsumeSpan(ctx, message)
+	defer span.End()
+
+	if err := handle(messageCtx, message); err != nil {
+		if onFailure == nil {
+			recordConsumeError(span, err)
+			return fmt.Errorf("process Kafka message: %w", err)
+		}
+		if dlqErr := onFailure(messageCtx, message, err); dlqErr != nil {
+			recordConsumeError(span, dlqErr)
+			return errors.Join(fmt.Errorf("process Kafka message: %w", err), fmt.Errorf("publish to DLQ: %w", dlqErr))
+		}
+	}
+	if err := c.reader.CommitMessages(messageCtx, message); err != nil {
+		recordConsumeError(span, err)
+		return fmt.Errorf("commit Kafka message offset: %w", err)
+	}
+	c.metrics.ConsumerLag(messageCtx, c.reader.Stats().Lag)
+	return nil
 }
 
 func (c *Consumer) Close() error {

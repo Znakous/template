@@ -2,24 +2,35 @@ package positions
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/Znakous/template/internal/domain/trip"
 	tripv1 "github.com/Znakous/template/internal/generated/trip/v1"
 	grpcconvert "github.com/Znakous/template/internal/grpc/convert"
 	grpcdomainerror "github.com/Znakous/template/internal/grpc/domainerror"
+	"github.com/Znakous/template/internal/positionstream"
 	positionscontract "github.com/Znakous/template/internal/transport/positions"
 )
 
 type Handler struct {
 	positions positionscontract.Usecase
 	canceller positionscontract.Canceller
+	streams   *positionstream.Hub
+	trips     positionscontract.TripReader
 }
 
-func New(positions positionscontract.Usecase, canceller positionscontract.Canceller) *Handler {
-	return &Handler{positions: positions, canceller: canceller}
+func New(
+	positions positionscontract.Usecase,
+	canceller positionscontract.Canceller,
+	streams *positionstream.Hub,
+	trips positionscontract.TripReader,
+) *Handler {
+	return &Handler{positions: positions, canceller: canceller, streams: streams, trips: trips}
 }
 
 func (h *Handler) AddPosition(ctx context.Context, req *tripv1.AddPositionRequest) (*tripv1.Position, error) {
@@ -90,4 +101,47 @@ func (h *Handler) ListPositions(ctx context.Context, req *tripv1.ListPositionsRe
 		}
 	}
 	return response, nil
+}
+
+func (h *Handler) WatchTripPositions(
+	req *tripv1.WatchTripPositionsRequest,
+	stream tripv1.TripService_WatchTripPositionsServer,
+) error {
+	if h.streams == nil || h.trips == nil {
+		return status.Error(codes.Unavailable, "position streaming is unavailable")
+	}
+	tripID, err := grpcconvert.ParseUUID(req.GetTripId(), "trip_id")
+	if err != nil {
+		return err
+	}
+	subscription, err := h.streams.Subscribe(tripID)
+	if errors.Is(err, positionstream.ErrClosed) {
+		return status.Error(codes.Unavailable, "position streaming is shutting down")
+	}
+	if err != nil {
+		return status.Error(codes.Internal, "failed to subscribe to trip positions")
+	}
+	defer subscription.Close()
+
+	tripState, err := h.trips.Get(stream.Context(), tripID)
+	if err != nil {
+		return grpcdomainerror.Status(err)
+	}
+	if tripState.Status != trip.StatusActive {
+		return grpcdomainerror.Status(trip.ErrTripCompleted)
+	}
+
+	for {
+		select {
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case position, ok := <-subscription.Positions():
+			if !ok {
+				return nil
+			}
+			if err := stream.Send(grpcconvert.Position(position)); err != nil {
+				return err
+			}
+		}
+	}
 }

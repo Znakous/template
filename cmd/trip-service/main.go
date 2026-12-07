@@ -96,6 +96,7 @@ func shutdown(server *http.Server, grpcServer *googlegrpc.Server, app *container
 		}
 	}
 
+	app.StopStreams()
 	grpcStopped := make(chan struct{})
 	go func() {
 		grpcServer.GracefulStop()

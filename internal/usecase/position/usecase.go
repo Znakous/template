@@ -16,16 +16,28 @@ type Usecase struct {
 	trips        tripRepository
 	queryTimeout time.Duration
 	metrics      metrics
+	publisher    positionPublisher
 }
 
-func New(transactions txManager, repository repository, trips tripRepository, queryTimeout time.Duration, metrics metrics) *Usecase {
-	return &Usecase{
+func New(
+	transactions txManager,
+	repository repository,
+	trips tripRepository,
+	queryTimeout time.Duration,
+	metrics metrics,
+	publishers ...positionPublisher,
+) *Usecase {
+	usecase := &Usecase{
 		transactions: transactions,
 		repository:   repository,
 		trips:        trips,
 		queryTimeout: queryTimeout,
 		metrics:      metrics,
 	}
+	if len(publishers) > 0 {
+		usecase.publisher = publishers[0]
+	}
+	return usecase
 }
 
 func (u *Usecase) Save(ctx context.Context, position model.TripPosition) (model.TripPosition, error) {
@@ -45,6 +57,9 @@ func (u *Usecase) Save(ctx context.Context, position model.TripPosition) (model.
 		return model.TripPosition{}, fmt.Errorf("save trip position transaction: %w", err)
 	}
 	u.metrics.PositionSaved(ctx)
+	if u.publisher != nil {
+		u.publisher.Publish(saved)
+	}
 	return saved, nil
 }
 

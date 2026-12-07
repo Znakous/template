@@ -83,3 +83,7 @@ func (s *Server) AddPosition(ctx context.Context, req *tripv1.AddPositionRequest
 func (s *Server) ListPositions(ctx context.Context, req *tripv1.ListPositionsRequest) (*tripv1.ListPositionsResponse, error) {
 	return s.positions.ListPositions(ctx, req)
 }
+
+func (s *Server) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stream tripv1.TripService_WatchTripPositionsServer) error {
+	return s.positions.WatchTripPositions(req, stream)
+}
