@@ -79,7 +79,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 			queue = newPartitionQueue()
 			queues[message.Partition] = queue
 			workers.Add(1)
-			go c.processPartition(ctx, queue, parallel, handle, onFailure, fail, &workers)
+			go c.processPartition(runCtx, queue, parallel, handle, onFailure, fail, &workers)
 		}
 		mu.Unlock()
 		queue.Enqueue(message)
@@ -107,16 +107,23 @@ func (c *Consumer) processPartition(
 	workers *sync.WaitGroup,
 ) {
 	defer workers.Done()
-	workCtx := context.WithoutCancel(ctx)
 
 	for {
-		message, ok := queue.Next()
+		message, ok := queue.Next(ctx)
 		if !ok {
 			return
 		}
 
-		parallel <- struct{}{}
-		err := c.processMessage(workCtx, message, handle, onFailure)
+		select {
+		case parallel <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		if ctx.Err() != nil {
+			<-parallel
+			return
+		}
+		err := c.processMessage(context.WithoutCancel(ctx), message, handle, onFailure)
 		if err != nil {
 			<-parallel
 			fail(err)
@@ -191,10 +198,17 @@ func (q *partitionQueue) Stop() {
 	}
 }
 
-func (q *partitionQueue) Next() (Message, bool) {
+func (q *partitionQueue) Next(ctx context.Context) (Message, bool) {
 	for {
+		if ctx.Err() != nil {
+			return Message{}, false
+		}
 		q.mu.Lock()
 		if len(q.messages) > 0 {
+			if ctx.Err() != nil {
+				q.mu.Unlock()
+				return Message{}, false
+			}
 			message := q.messages[0]
 			q.messages[0] = Message{}
 			q.messages = q.messages[1:]
@@ -206,6 +220,10 @@ func (q *partitionQueue) Next() (Message, bool) {
 		if stopped {
 			return Message{}, false
 		}
-		<-q.notify
+		select {
+		case <-q.notify:
+		case <-ctx.Done():
+			return Message{}, false
+		}
 	}
 }

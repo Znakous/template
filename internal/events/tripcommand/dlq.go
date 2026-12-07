@@ -53,9 +53,6 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 	if err := p.producer.Publish(ctx, message); err != nil {
 		fields := messageLogFields(original)
 		fields = append(fields,
-			slog.String("topic", original.Topic),
-			slog.Int("partition", original.Partition),
-			slog.Int64("offset", original.Offset),
 			slog.Any("error", fmt.Errorf("publish to %s: %w", p.topic, err)),
 		)
 		p.logger.LogAttrs(ctx, slog.LevelError, "publish Kafka command to DLQ failed", fields...)
@@ -64,9 +61,6 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 	p.metrics.CommandConsumed(ctx, "dlq")
 	fields := messageLogFields(original)
 	fields = append(fields,
-		slog.String("topic", original.Topic),
-		slog.Int("partition", original.Partition),
-		slog.Int64("offset", original.Offset),
 		slog.String("reason", "processing_failed"),
 		slog.Any("error", cause),
 	)
@@ -76,7 +70,8 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 
 func messageLogFields(message kafka.Message) []slog.Attr {
 	return []slog.Attr{
-		slog.String("message_key", string(message.Key)),
-		slog.String("payload", string(message.Value)),
+		slog.String("topic", message.Topic),
+		slog.Int("partition", message.Partition),
+		slog.Int64("offset", message.Offset),
 	}
 }

@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"context"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestPartitionQueueDrainsInOrderAfterStop(t *testing.T) {
 	queue.Stop()
 
 	for _, want := range []int64{4, 5} {
-		message, ok := queue.Next()
+		message, ok := queue.Next(context.Background())
 		if !ok {
 			t.Fatal("queue stopped before draining messages")
 		}
@@ -27,7 +28,18 @@ func TestPartitionQueueDrainsInOrderAfterStop(t *testing.T) {
 			t.Fatalf("message offset = %d, want %d", message.Offset, want)
 		}
 	}
-	if _, ok := queue.Next(); ok {
+	if _, ok := queue.Next(context.Background()); ok {
 		t.Fatal("queue returned a message after it was drained")
+	}
+}
+
+func TestPartitionQueueDoesNotReturnPendingMessagesAfterCancellation(t *testing.T) {
+	queue := newPartitionQueue()
+	queue.Enqueue(Message{Offset: 4})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, ok := queue.Next(ctx); ok {
+		t.Fatal("queue returned a pending message after cancellation")
 	}
 }

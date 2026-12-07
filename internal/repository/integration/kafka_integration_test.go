@@ -86,6 +86,7 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		postgresmodule.WithDatabase("tripgo"),
 		postgresmodule.WithUsername("tripgo"),
 		postgresmodule.WithPassword("tripgo"),
+		postgresmodule.BasicWaitStrategies(),
 	)
 	if err != nil {
 		t.Fatalf("start PostgreSQL: %v", err)
@@ -100,15 +101,8 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		t.Fatalf("connect PostgreSQL: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	ready := false
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if err := pool.Ping(ctx); err == nil {
-			ready = true
-			break
-		}
-	}
-	if !ready {
-		t.Fatal("PostgreSQL did not become ready")
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("PostgreSQL is not ready: %v", err)
 	}
 	runMigrations(t, pool)
 
@@ -140,7 +134,10 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctrl := gomock.NewController(t)
 	createMetrics := NewMocktripCreateMetrics(ctrl)
-	createMetrics.EXPECT().TripCreated(gomock.Any()).Times(1)
+	tripCreated := make(chan struct{}, 1)
+	createMetrics.EXPECT().TripCreated(gomock.Any()).Times(1).Do(func(context.Context) {
+		tripCreated <- struct{}{}
+	})
 	create := createuc.New(transactions, trips, history, nil, 3*time.Second, createMetrics, logger, processed)
 
 	consumerMetrics, err := telemetry.NewKafkaMetrics()
@@ -198,27 +195,26 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	}
 	_ = writer.Close()
 
-	tripCreated := false
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		var count int
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM trips WHERE driver_id = $1`, driverID).Scan(&count); err == nil && count == 1 {
-			tripCreated = true
-			stopConsumer()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("stop Kafka consumer: %v", err)
-				}
-			case <-ctx.Done():
-				t.Fatalf("wait for Kafka consumer shutdown: %v", ctx.Err())
-			}
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
+	select {
+	case <-tripCreated:
+	case <-ctx.Done():
+		t.Fatalf("valid command after invalid message did not create a trip: %v", ctx.Err())
 	}
-	if !tripCreated {
-		t.Fatal("valid command after invalid message did not create a trip")
+	stopConsumer()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stop Kafka consumer: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("wait for Kafka consumer shutdown: %v", ctx.Err())
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM trips WHERE driver_id = $1`, driverID).Scan(&count); err != nil {
+		t.Fatalf("count created trips: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("created trips = %d, want 1", count)
 	}
 
 	dlqReader := kafkago.NewReader(kafkago.ReaderConfig{

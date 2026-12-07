@@ -108,7 +108,7 @@ func TestDeadLetterPreservesOriginalMessage(t *testing.T) {
 	}
 }
 
-func TestDeadLetterPublishFailureLogsOriginalPayload(t *testing.T) {
+func TestDeadLetterPublishFailureLogsMessageMetadataOnly(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	producer := NewMockmessagePublisher(ctrl)
 	var logs strings.Builder
@@ -125,14 +125,22 @@ func TestDeadLetterPublishFailureLogsOriginalPayload(t *testing.T) {
 		t.Fatal("Publish() expected DLQ error")
 	}
 	for _, field := range []string{
-		`"message_key":"driver-123"`,
-		`"payload":"{\"command_id\":\"sensitive-id\"}"`,
 		`"topic":"trip.commands.v1"`,
 		`"partition":2`,
 		`"offset":18`,
 	} {
 		if !strings.Contains(logs.String(), field) {
 			t.Errorf("log does not contain %s: %s", field, logs.String())
+		}
+	}
+	for _, sensitiveValue := range []string{"driver-123", "sensitive-id", `"payload"`} {
+		if strings.Contains(logs.String(), sensitiveValue) {
+			t.Errorf("log contains message content %q: %s", sensitiveValue, logs.String())
+		}
+	}
+	for _, field := range []string{`"topic":`, `"partition":`, `"offset":`} {
+		if count := strings.Count(logs.String(), field); count != 1 {
+			t.Errorf("log contains %q %d times, want once: %s", field, count, logs.String())
 		}
 	}
 }

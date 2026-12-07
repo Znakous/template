@@ -25,6 +25,6 @@ COPY --from=builder /app/service /app/service
 
 USER nonroot:nonroot
 
-EXPOSE 8080
+EXPOSE 8080 9091
 
 ENTRYPOINT ["/app/service"]
