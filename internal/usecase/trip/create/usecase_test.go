@@ -50,18 +50,6 @@ func validInput() create.Input {
 	}
 }
 
-type processedCommandsStub struct {
-	exists   bool
-	inserted bool
-}
-
-func (s *processedCommandsStub) Exists(context.Context, uuid.UUID) (bool, error) {
-	return s.exists, nil
-}
-func (s *processedCommandsStub) Create(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
-	return s.inserted, nil
-}
-
 func TestCreateFromCommand_DuplicateDoesNotCreateTrip(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -71,15 +59,17 @@ func TestCreateFromCommand_DuplicateDoesNotCreateTrip(t *testing.T) {
 	history := NewMockstatusHistoryRepository(ctrl)
 	idempotency := NewMockidempotencyRepository(ctrl)
 	metrics := NewMockmetrics(ctrl)
-	processed := &processedCommandsStub{exists: true}
+	processed := NewMockprocessedCommandsRepository(ctrl)
+	commandID := uuid.New()
 	uc := create.New(tx, trips, history, idempotency, time.Second, metrics,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)), processed)
 
+	processed.EXPECT().Exists(gomock.Any(), commandID).Return(true, nil)
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
 	)
 
-	out, duplicate, err := uc.CreateFromCommand(context.Background(), validInput(), uuid.New())
+	out, duplicate, err := uc.CreateFromCommand(context.Background(), validInput(), commandID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -97,9 +87,12 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 	history := NewMockstatusHistoryRepository(ctrl)
 	idempotency := NewMockidempotencyRepository(ctrl)
 	metrics := NewMockmetrics(ctrl)
-	processed := &processedCommandsStub{inserted: true}
+	processed := NewMockprocessedCommandsRepository(ctrl)
+	commandID := uuid.New()
 	uc := create.New(tx, trips, history, idempotency, time.Second, metrics,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)), processed)
+	processed.EXPECT().Exists(gomock.Any(), commandID).Return(false, nil)
+	processed.EXPECT().Create(gomock.Any(), commandID, gomock.Any()).Return(true, nil)
 
 	gomock.InOrder(
 		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -110,7 +103,7 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 		metrics.EXPECT().TripCreated(gomock.Any()),
 	)
 
-	out, duplicate, err := uc.CreateFromCommand(context.Background(), validInput(), uuid.New())
+	out, duplicate, err := uc.CreateFromCommand(context.Background(), validInput(), commandID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
