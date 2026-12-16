@@ -18,7 +18,8 @@ func TestPublishCompleted(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	producer := NewMockmessagePublisher(ctrl)
 	metrics := NewMockmetrics(ctrl)
-	finishedAt := time.Now().UTC()
+	moscow := time.FixedZone("MSK", 3*60*60)
+	finishedAt := time.Now().In(moscow)
 	tripID := uuid.New()
 	publisher := NewPublisher(producer, "trip.events.v1", metrics)
 
@@ -59,6 +60,12 @@ func TestPublishCompleted(t *testing.T) {
 				headers["event_id"] != event.EventID || headers["event_type"] != event.EventType ||
 				headers["content-type"] != "application/json" {
 				t.Errorf("unexpected event or headers: event=%+v headers=%+v", event, headers)
+			}
+			if _, offset := event.StartedAt.Zone(); offset != 0 {
+				t.Errorf("started_at UTC offset = %d, want 0", offset)
+			}
+			if _, offset := event.FinishedAt.Zone(); offset != 0 {
+				t.Errorf("finished_at UTC offset = %d, want 0", offset)
 			}
 			return nil
 		})

@@ -47,14 +47,14 @@ func (p *Publisher) PublishCompleted(ctx context.Context, t trip.Trip) error {
 		OccurredAt time.Time `json:"occurred_at"`
 	}{
 		EventID: eventID, EventType: eventType, TripID: t.ID, UserID: t.UserID,
-		DriverID: t.DriverID, Price: t.Price, StartedAt: t.StartedAt,
+		DriverID: t.DriverID, Price: t.Price, StartedAt: t.StartedAt.UTC(),
 		OccurredAt: time.Now().UTC(),
 	}
 	if t.FinishedAt == nil {
 		p.metrics.EventPublished(ctx, eventType, "error")
 		return fmt.Errorf("completed trip %s has no finished_at", t.ID)
 	}
-	event.FinishedAt = *t.FinishedAt
+	event.FinishedAt = t.FinishedAt.UTC()
 	payload, err := json.Marshal(event)
 	if err != nil {
 		p.metrics.EventPublished(ctx, eventType, "error")
