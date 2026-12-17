@@ -23,6 +23,7 @@ type Subscription struct {
 	hub       *Hub
 	tripID    uuid.UUID
 	positions chan model.TripPosition
+	done      chan struct{}
 	closed    bool
 }
 
@@ -41,6 +42,7 @@ func (h *Hub) Subscribe(tripID uuid.UUID) (*Subscription, error) {
 		hub:       h,
 		tripID:    tripID,
 		positions: make(chan model.TripPosition, subscriberBufferSize),
+		done:      make(chan struct{}),
 	}
 	if h.subscribers[tripID] == nil {
 		h.subscribers[tripID] = make(map[*Subscription]struct{})
@@ -51,6 +53,10 @@ func (h *Hub) Subscribe(tripID uuid.UUID) (*Subscription, error) {
 
 func (s *Subscription) Positions() <-chan model.TripPosition {
 	return s.positions
+}
+
+func (s *Subscription) Done() <-chan struct{} {
+	return s.done
 }
 
 func (s *Subscription) Close() {
@@ -98,6 +104,7 @@ func (h *Hub) removeLocked(subscription *Subscription) {
 		return
 	}
 	subscription.closed = true
+	close(subscription.done)
 	close(subscription.positions)
 	delete(h.subscribers[subscription.tripID], subscription)
 	if len(h.subscribers[subscription.tripID]) == 0 {

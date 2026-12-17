@@ -38,6 +38,11 @@ func TestHubPublishesToEverySubscriberAndFinishesTrip(t *testing.T) {
 	}
 
 	hub.Finish(tripID)
+	select {
+	case <-first.Done():
+	default:
+		t.Error("first subscription Done() remained open after finish")
+	}
 	for name, subscription := range map[string]*Subscription{"first": first, "second": second} {
 		select {
 		case _, ok := <-subscription.Positions():

@@ -137,17 +137,28 @@ func (h *Handler) WatchTripPositions(
 		return grpcdomainerror.Status(trip.ErrTripCompleted)
 	}
 
+	sendErr := make(chan error, 1)
+	go func() {
+		for position := range subscription.Positions() {
+			if err := stream.Send(grpcconvert.Position(position)); err != nil {
+				sendErr <- err
+				return
+			}
+		}
+		sendErr <- nil
+	}()
+
 	for {
 		select {
 		case <-stream.Context().Done():
 			return stream.Context().Err()
-		case position, ok := <-subscription.Positions():
-			if !ok {
-				return nil
-			}
-			if err := stream.Send(grpcconvert.Position(position)); err != nil {
+		case <-subscription.Done():
+			return nil
+		case err := <-sendErr:
+			if err != nil {
 				return err
 			}
+			return nil
 		}
 	}
 }

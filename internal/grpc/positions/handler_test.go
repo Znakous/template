@@ -3,16 +3,21 @@ package positions_test
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Znakous/template/internal/domain/trip"
@@ -221,6 +226,111 @@ func TestWatchTripPositionsStopsWhenClientDisconnects(t *testing.T) {
 		t.Fatalf("WatchTripPositions() error = %v, want context.Canceled", err)
 	}
 	goleak.VerifyNone(t)
+}
+
+func TestWatchTripPositionsUnblocksSendWhenSubscriptionCloses(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tripID := uuid.New()
+	hub := positionstream.New()
+	trips := NewMocktripReader(ctrl)
+	validated := make(chan struct{})
+	trips.EXPECT().Get(gomock.Any(), tripID).DoAndReturn(
+		func(context.Context, uuid.UUID) (trip.Trip, error) {
+			close(validated)
+			return trip.Trip{ID: tripID, Status: trip.StatusActive}, nil
+		},
+	)
+	handler := grpcpositions.New(NewMockusecase(ctrl), nil, hub, trips)
+	service := &blockingSendService{
+		handler:     handler,
+		sendStarted: make(chan struct{}),
+		sendStopped: make(chan struct{}),
+	}
+	listener := bufconn.Listen(1024 * 1024)
+	server := grpc.NewServer()
+	tripv1.RegisterTripServiceServer(server, service)
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			return listener.Dial()
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := tripv1.NewTripServiceClient(conn).WatchTripPositions(
+		ctx,
+		&tripv1.WatchTripPositionsRequest{TripId: tripID.String()},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-validated:
+	case <-ctx.Done():
+		t.Fatal("watch handler did not validate the trip")
+	}
+	hub.Publish(model.TripPosition{TripID: tripID, ID: 1})
+	select {
+	case <-service.sendStarted:
+	case <-ctx.Done():
+		t.Fatal("server did not start sending the position")
+	}
+
+	hub.Finish(tripID)
+	if _, err := stream.Recv(); err != io.EOF {
+		t.Fatalf("stream.Recv() error = %v, want io.EOF", err)
+	}
+	select {
+	case <-service.sendStopped:
+	case <-ctx.Done():
+		t.Fatal("blocked Send() was not interrupted when the RPC ended")
+	}
+
+	if err := conn.Close(); err != nil {
+		t.Errorf("close client connection: %v", err)
+	}
+	server.Stop()
+	<-serverDone
+	goleak.VerifyNone(t)
+}
+
+type blockingSendService struct {
+	tripv1.UnimplementedTripServiceServer
+	handler     *grpcpositions.Handler
+	sendStarted chan struct{}
+	sendStopped chan struct{}
+}
+
+func (s *blockingSendService) WatchTripPositions(
+	req *tripv1.WatchTripPositionsRequest,
+	stream grpc.ServerStreamingServer[tripv1.Position],
+) error {
+	return s.handler.WatchTripPositions(req, &blockingSendStream{
+		TripService_WatchTripPositionsServer: stream,
+		sendStarted:                          s.sendStarted,
+		sendStopped:                          s.sendStopped,
+	})
+}
+
+type blockingSendStream struct {
+	tripv1.TripService_WatchTripPositionsServer
+	sendStarted chan struct{}
+	sendStopped chan struct{}
+}
+
+func (s *blockingSendStream) Send(*tripv1.Position) error {
+	close(s.sendStarted)
+	<-s.Context().Done()
+	close(s.sendStopped)
+	return s.Context().Err()
 }
 
 type watchStream struct {
