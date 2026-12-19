@@ -27,3 +27,7 @@ type tripRepository interface {
 type metrics interface {
 	PositionSaved(ctx context.Context)
 }
+
+type positionPublisher interface {
+	Publish(position model.TripPosition)
+}

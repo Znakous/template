@@ -28,14 +28,22 @@ func newUsecase(t *testing.T, ctrl *gomock.Controller) (
 	history := NewMockstatusHistoryRepository(ctrl)
 	metrics := NewMockmetrics(ctrl)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	uc := finish.New(tx, trips, history, time.Second, metrics, logger)
+	uc := finish.New(tx, trips, history, time.Second, metrics, logger, nil, nil)
 	return uc, tx, trips, history, metrics
 }
 
 func TestFinish_Success(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	uc, tx, trips, history, metrics := newUsecase(t, ctrl)
+	tx := NewMocktxManager(ctrl)
+	trips := NewMocktripRepository(ctrl)
+	history := NewMockstatusHistoryRepository(ctrl)
+	metrics := NewMockmetrics(ctrl)
+	streams := NewMocktripFinishedNotifier(ctrl)
+	uc := finish.New(
+		tx, trips, history, time.Second, metrics,
+		slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, streams,
+	)
 
 	finished := trip.Trip{
 		ID:        uuid.New(),
@@ -49,6 +57,7 @@ func TestFinish_Success(t *testing.T) {
 	trips.EXPECT().Finish(gomock.Any(), gomock.Any(), gomock.Any()).Return(finished, nil)
 	history.EXPECT().Add(gomock.Any(), gomock.Any(), gomock.Any(), trip.StatusCompleted, nil).Return(nil)
 	metrics.EXPECT().TripCompleted(gomock.Any())
+	streams.EXPECT().Finish(finished.ID)
 
 	got, err := uc.Finish(context.Background(), finished.ID)
 	if err != nil {
@@ -56,6 +65,37 @@ func TestFinish_Success(t *testing.T) {
 	}
 	if got.ID != finished.ID {
 		t.Fatalf("expected trip %s, got %s", finished.ID, got.ID)
+	}
+}
+
+func TestFinish_PublishFailureDoesNotFailCompletedTrip(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	transactions := NewMocktxManager(ctrl)
+	trips := NewMocktripRepository(ctrl)
+	history := NewMockstatusHistoryRepository(ctrl)
+	metrics := NewMockmetrics(ctrl)
+	publisher := NewMockcompletionEventPublisher(ctrl)
+	uc := finish.New(
+		transactions, trips, history, time.Second, metrics,
+		slog.New(slog.NewJSONHandler(io.Discard, nil)), publisher, nil,
+	)
+	completed := trip.Trip{ID: uuid.New(), Status: trip.StatusCompleted}
+
+	transactions.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
+	)
+	trips.EXPECT().Finish(gomock.Any(), completed.ID, gomock.Any()).Return(completed, nil)
+	history.EXPECT().Add(gomock.Any(), completed.ID, gomock.Any(), trip.StatusCompleted, nil).Return(nil)
+	metrics.EXPECT().TripCompleted(gomock.Any())
+	publisher.EXPECT().PublishCompleted(gomock.Any(), completed).Return(errors.New("broker unavailable"))
+
+	got, err := uc.Finish(context.Background(), completed.ID)
+	if err != nil {
+		t.Fatalf("Finish() returned publish error: %v", err)
+	}
+	if got.ID != completed.ID {
+		t.Fatalf("got trip %+v", got)
 	}
 }
 

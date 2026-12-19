@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+
+	googlegrpc "google.golang.org/grpc"
 
 	"github.com/Znakous/template/internal/config"
 	"github.com/Znakous/template/internal/container"
@@ -22,7 +25,10 @@ func runMain() int {
 	defer stop()
 
 	if err := run(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "trip service stopped with an error: %v\n", err)
+		_, err := fmt.Fprintf(os.Stderr, "trip service stopped with an error: %v\n", err)
+		if err != nil {
+			return 1
+		}
 		return 1
 	}
 	return 0
@@ -52,26 +58,60 @@ func run(ctx context.Context) error {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
-	serverErrors := make(chan error, 1)
+	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("listen for gRPC: %w", err)
+	}
+
+	serverErrors := make(chan error, 2)
 	go func() {
 		serverErrors <- server.ListenAndServe()
 	}()
+	go func() {
+		serverErrors <- app.GRPCServer.Serve(grpcListener)
+	}()
 	app.Logger.Info("trip service started", "addr", cfg.HTTPAddr)
+	app.Logger.Info("gRPC trip service started", "addr", cfg.GRPCAddr)
 
-	select {
-	case <-appCtx.Done():
-	case err := <-serverErrors:
-		shutdownErr := shutdown(server, app)
-		if !errors.Is(err, http.ErrServerClosed) {
-			return errors.Join(fmt.Errorf("serve HTTP: %w", err), shutdownErr)
+	trigger, serveErr := waitForShutdown(appCtx, app.BackgroundDone(), serverErrors)
+	switch trigger {
+	case shutdownByContext, shutdownByBackground:
+		return shutdown(server, app.GRPCServer, app)
+	case shutdownByServer:
+		shutdownErr := shutdown(server, app.GRPCServer, app)
+		if !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, googlegrpc.ErrServerStopped) {
+			return errors.Join(fmt.Errorf("serve: %w", serveErr), shutdownErr)
 		}
 		return shutdownErr
+	default:
+		return errors.New("unknown shutdown trigger")
 	}
-
-	return shutdown(server, app)
 }
 
-func shutdown(server *http.Server, app *container.Container) error {
+type shutdownTrigger uint8
+
+const (
+	shutdownByContext shutdownTrigger = iota
+	shutdownByBackground
+	shutdownByServer
+)
+
+func waitForShutdown(
+	ctx context.Context,
+	backgroundDone <-chan struct{},
+	serverErrors <-chan error,
+) (shutdownTrigger, error) {
+	select {
+	case <-ctx.Done():
+		return shutdownByContext, nil
+	case <-backgroundDone:
+		return shutdownByBackground, nil
+	case err := <-serverErrors:
+		return shutdownByServer, err
+	}
+}
+
+func shutdown(server *http.Server, grpcServer *googlegrpc.Server, app *container.Container) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), app.ShutdownTimeout)
 	defer cancel()
 
@@ -82,6 +122,21 @@ func shutdown(server *http.Server, app *container.Container) error {
 		if closeErr := server.Close(); closeErr != nil {
 			shutdownErrors = append(shutdownErrors, fmt.Errorf("force close HTTP server: %w", closeErr))
 		}
+	}
+
+	app.StopStreams()
+	grpcStopped := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(grpcStopped)
+	}()
+	select {
+	case <-grpcStopped:
+	case <-shutdownCtx.Done():
+		app.Logger.Error("graceful gRPC shutdown failed; stopping active connections", "error", shutdownCtx.Err())
+		grpcServer.Stop()
+		<-grpcStopped
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("graceful gRPC shutdown: %w", shutdownCtx.Err()))
 	}
 
 	if err := app.StopBackground(shutdownCtx); err != nil {

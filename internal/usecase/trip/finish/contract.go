@@ -26,4 +26,12 @@ type (
 	metrics interface {
 		TripCompleted(ctx context.Context)
 	}
+
+	completionEventPublisher interface {
+		PublishCompleted(ctx context.Context, t trip.Trip) error
+	}
+
+	tripFinishedNotifier interface {
+		Finish(tripID uuid.UUID)
+	}
 )

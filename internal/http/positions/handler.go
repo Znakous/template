@@ -2,7 +2,6 @@ package positions
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,24 +17,16 @@ import (
 	"github.com/Znakous/template/internal/http/domainerror"
 	"github.com/Znakous/template/internal/http/respond"
 	"github.com/Znakous/template/internal/model"
+	positionscontract "github.com/Znakous/template/internal/transport/positions"
 )
 
-type positionUsecase interface {
-	Save(ctx context.Context, position model.TripPosition) (model.TripPosition, error)
-	List(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error)
-}
-
-type positionCanceller interface {
-	Cancel(ctx context.Context, tripID uuid.UUID)
-}
-
 type Handler struct {
-	positions positionUsecase
-	canceller positionCanceller
+	positions positionscontract.Usecase
+	canceller positionscontract.Canceller
 	logger    *slog.Logger
 }
 
-func New(positions positionUsecase, canceller positionCanceller, logger *slog.Logger) *Handler {
+func New(positions positionscontract.Usecase, canceller positionscontract.Canceller, logger *slog.Logger) *Handler {
 	return &Handler{positions: positions, canceller: canceller, logger: logger}
 }
 

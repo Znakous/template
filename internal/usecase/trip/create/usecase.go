@@ -18,13 +18,14 @@ import (
 const idempotencyKeyTTL = 24 * time.Hour
 
 type Usecase struct {
-	transactions txManager
-	trips        tripRepository
-	history      statusHistoryRepository
-	idempotency  idempotencyRepository
-	queryTimeout time.Duration
-	metrics      metrics
-	logger       *slog.Logger
+	transactions      txManager
+	trips             tripRepository
+	history           statusHistoryRepository
+	idempotency       idempotencyRepository
+	queryTimeout      time.Duration
+	metrics           metrics
+	logger            *slog.Logger
+	processedCommands processedCommandsRepository
 }
 
 func New(
@@ -35,8 +36,9 @@ func New(
 	queryTimeout time.Duration,
 	metrics metrics,
 	logger *slog.Logger,
+	processedCommands ...processedCommandsRepository,
 ) *Usecase {
-	return &Usecase{
+	usecase := &Usecase{
 		transactions: transactions,
 		trips:        trips,
 		history:      history,
@@ -45,6 +47,61 @@ func New(
 		metrics:      metrics,
 		logger:       logger,
 	}
+	if len(processedCommands) > 0 {
+		usecase.processedCommands = processedCommands[0]
+	}
+	return usecase
+}
+
+func (u *Usecase) CreateFromCommand(ctx context.Context, in Input, commandID uuid.UUID) (Output, bool, error) {
+	if commandID == uuid.Nil {
+		return Output{}, false, fmt.Errorf("command_id must not be empty")
+	}
+	if u.processedCommands == nil {
+		return Output{}, false, fmt.Errorf("processed commands repository is not configured")
+	}
+	t, err := trip.New(
+		uuid.New(), in.UserID, in.DriverID,
+		in.StartLatitude, in.StartLongitude, in.EndLatitude, in.EndLongitude, in.Price,
+	)
+	if err != nil {
+		return Output{}, false, err
+	}
+
+	queryCtx, cancel := context.WithTimeout(ctx, u.queryTimeout)
+	defer cancel()
+	err = u.transactions.Do(queryCtx, func(txCtx context.Context) error {
+		exists, err := u.processedCommands.Exists(txCtx, commandID)
+		if err != nil {
+			return fmt.Errorf("check processed command: %w", err)
+		}
+		if exists {
+			return errCommandAlreadyProcessed
+		}
+		if err := u.trips.Create(txCtx, *t); err != nil {
+			return fmt.Errorf("insert trip: %w", err)
+		}
+		inserted, err := u.processedCommands.Create(txCtx, commandID, t.ID)
+		if err != nil {
+			return fmt.Errorf("store processed command: %w", err)
+		}
+		if !inserted {
+			return errCommandAlreadyProcessed
+		}
+		if err := u.history.Add(txCtx, t.ID, nil, trip.StatusActive, nil); err != nil {
+			return fmt.Errorf("record initial trip status: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, errCommandAlreadyProcessed) {
+		return Output{}, true, nil
+	}
+	if err != nil {
+		return Output{}, false, fmt.Errorf("create trip from command: %w", err)
+	}
+	u.metrics.TripCreated(ctx)
+	u.logger.Info("trip created from command", "trip_id", t.ID.String(), "command_id", commandID.String())
+	return Output{Trip: *t, Created: true}, false, nil
 }
 
 func (u *Usecase) Create(ctx context.Context, in Input, idempotencyKey *uuid.UUID) (Output, error) {

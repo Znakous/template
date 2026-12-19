@@ -250,3 +250,57 @@ func (mr *MockmetricsMockRecorder) TripCreated(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TripCreated", reflect.TypeOf((*Mockmetrics)(nil).TripCreated), ctx)
 }
+
+// MockprocessedCommandsRepository is a mock of processedCommandsRepository interface.
+type MockprocessedCommandsRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockprocessedCommandsRepositoryMockRecorder
+	isgomock struct{}
+}
+
+// MockprocessedCommandsRepositoryMockRecorder is the mock recorder for MockprocessedCommandsRepository.
+type MockprocessedCommandsRepositoryMockRecorder struct {
+	mock *MockprocessedCommandsRepository
+}
+
+// NewMockprocessedCommandsRepository creates a new mock instance.
+func NewMockprocessedCommandsRepository(ctrl *gomock.Controller) *MockprocessedCommandsRepository {
+	mock := &MockprocessedCommandsRepository{ctrl: ctrl}
+	mock.recorder = &MockprocessedCommandsRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockprocessedCommandsRepository) EXPECT() *MockprocessedCommandsRepositoryMockRecorder {
+	return m.recorder
+}
+
+// Create mocks base method.
+func (m *MockprocessedCommandsRepository) Create(ctx context.Context, commandID, tripID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Create", ctx, commandID, tripID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Create indicates an expected call of Create.
+func (mr *MockprocessedCommandsRepositoryMockRecorder) Create(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockprocessedCommandsRepository)(nil).Create), ctx, commandID, tripID)
+}
+
+// Exists mocks base method.
+func (m *MockprocessedCommandsRepository) Exists(ctx context.Context, commandID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Exists", ctx, commandID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Exists indicates an expected call of Exists.
+func (mr *MockprocessedCommandsRepositoryMockRecorder) Exists(ctx, commandID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exists", reflect.TypeOf((*MockprocessedCommandsRepository)(nil).Exists), ctx, commandID)
+}
