@@ -129,7 +129,10 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka metrics: %w", err)
 	}
-	kafkaProducer := kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, kafkaMetrics)
+	kafkaProducer, err := kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, kafkaMetrics)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Kafka producer: %w", err)
+	}
 	closers = append(closers, func() {
 		if err := kafkaProducer.Close(); err != nil {
 			logger.Error("close Kafka producer", "error", err)

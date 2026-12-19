@@ -18,10 +18,11 @@ import (
 	dockcontainer "github.com/moby/moby/api/types/container"
 	docknetwork "github.com/moby/moby/api/types/network"
 	"github.com/pressly/goose/v3"
-	kafkago "github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	postgresmodule "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"go.uber.org/mock/gomock"
 
 	"github.com/Znakous/template/internal/events/tripcommand"
@@ -113,18 +114,17 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		topic    = "trip.commands.v1"
 		dlqTopic = "trip.commands.v1.dlq"
 	)
-	conn, err := kafkago.DialContext(ctx, "tcp", broker)
+	adminClient, err := kgo.NewClient(kgo.SeedBrokers(broker))
 	if err != nil {
-		t.Fatalf("dial Kafka: %v", err)
+		t.Fatalf("create Kafka admin client: %v", err)
 	}
-	if err := conn.CreateTopics(
-		kafkago.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1},
-		kafkago.TopicConfig{Topic: dlqTopic, NumPartitions: 1, ReplicationFactor: 1},
-	); err != nil {
+	t.Cleanup(adminClient.Close)
+	responses, err := kadm.NewClient(adminClient).CreateTopics(ctx, 1, 1, nil, topic, dlqTopic)
+	if err != nil {
 		t.Fatalf("create Kafka test topics: %v", err)
 	}
-	if err := conn.Close(); err != nil {
-		t.Fatalf("close Kafka connection: %v", err)
+	if err := responses.Error(); err != nil {
+		t.Fatalf("create Kafka test topics: %v", err)
 	}
 
 	transactions := transaction.New(pool, 3*time.Second)
@@ -144,7 +144,10 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create Kafka metrics: %v", err)
 	}
-	dlqProducer := kafkainfra.NewProducer([]string{broker}, 2*time.Second, consumerMetrics)
+	dlqProducer, err := kafkainfra.NewProducer([]string{broker}, 2*time.Second, consumerMetrics)
+	if err != nil {
+		t.Fatalf("create DLQ producer: %v", err)
+	}
 	t.Cleanup(func() {
 		if err := dlqProducer.Close(); err != nil {
 			t.Errorf("close DLQ producer: %v", err)
@@ -181,21 +184,15 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer := &kafkago.Writer{Addr: kafkago.TCP(broker), Topic: topic, RequiredAcks: kafkago.RequireAll}
 	badPayload := []byte("{")
-	if err := writer.WriteMessages(ctx,
-		kafkago.Message{
-			Key: []byte(driverID.String()), Value: badPayload,
-			Headers: []kafkago.Header{{Key: "content-type", Value: []byte("application/json")}},
-		},
-		kafkago.Message{
-			Key: []byte(driverID.String()), Value: payload,
-			Headers: []kafkago.Header{{Key: "content-type", Value: []byte("application/json")}},
-		},
-	); err != nil {
-		t.Fatalf("publish command: %v", err)
+	for _, value := range [][]byte{badPayload, payload} {
+		if err := dlqProducer.Publish(ctx, kafkainfra.Message{
+			Topic: topic, Key: []byte(driverID.String()), Value: value,
+			Headers: []kafkainfra.Header{{Key: "content-type", Value: []byte("application/json")}},
+		}); err != nil {
+			t.Fatalf("publish command: %v", err)
+		}
 	}
-	_ = writer.Close()
 
 	select {
 	case <-tripCreated:
@@ -219,17 +216,27 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		t.Fatalf("created trips = %d, want 1", count)
 	}
 
-	dlqReader := kafkago.NewReader(kafkago.ReaderConfig{
-		Brokers: []string{broker}, Topic: dlqTopic, Partition: 0,
-		MinBytes: 1, MaxBytes: 10e6, MaxWait: time.Second,
-	})
+	dlqReader, err := kgo.NewClient(
+		kgo.SeedBrokers(broker),
+		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{
+			dlqTopic: {0: kgo.NewOffset().AtStart()},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("create DLQ reader: %v", err)
+	}
 	defer dlqReader.Close()
 	dlqCtx, cancelDLQ := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelDLQ()
-	dlqMessage, err := dlqReader.FetchMessage(dlqCtx)
-	if err != nil {
+	fetches := dlqReader.PollFetches(dlqCtx)
+	if err := fetches.Err(); err != nil {
 		t.Fatalf("read DLQ message: %v", err)
 	}
+	records := fetches.Records()
+	if len(records) == 0 {
+		t.Fatal("no DLQ record returned")
+	}
+	dlqMessage := records[0]
 	headers := make(map[string]string, len(dlqMessage.Headers))
 	for _, header := range dlqMessage.Headers {
 		headers[header.Key] = string(header.Value)
