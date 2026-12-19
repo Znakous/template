@@ -151,7 +151,7 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		}
 	})
 	commandConsumer, err := kafkainfra.NewConsumer(
-		[]string{broker}, topic, "trip-service-integration", 2, 2*time.Second, consumerMetrics, logger,
+		[]string{broker}, topic, "trip-service-integration", 2, 2*time.Second, logger,
 	)
 	if err != nil {
 		t.Fatalf("create consumer: %v", err)

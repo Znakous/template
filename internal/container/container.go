@@ -188,7 +188,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	)
 	commandConsumer, err := kafka.NewConsumer(
 		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers,
-		cfg.BrokerRequestTimeout, kafkaMetrics, logger,
+		cfg.BrokerRequestTimeout, logger,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka command consumer: %w", err)

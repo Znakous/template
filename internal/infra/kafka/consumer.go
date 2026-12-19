@@ -23,7 +23,6 @@ type FailureHandler func(context.Context, Message, error) error
 type consumerReader interface {
 	FetchMessage(context.Context) (Message, error)
 	CommitMessages(context.Context, ...Message) error
-	Stats() kafkago.ReaderStats
 	Close() error
 }
 
@@ -34,9 +33,6 @@ type Consumer struct {
 	logger         *slog.Logger
 	forceMu        sync.Mutex
 	forceCancel    context.CancelFunc
-	metrics        interface {
-		ConsumerLag(context.Context, int64)
-	}
 }
 
 func NewConsumer(
@@ -44,9 +40,6 @@ func NewConsumer(
 	topic, group string,
 	parallelism int,
 	requestTimeout time.Duration,
-	metrics interface {
-		ConsumerLag(context.Context, int64)
-	},
 	logger *slog.Logger,
 ) (*Consumer, error) {
 	if parallelism <= 0 {
@@ -54,9 +47,6 @@ func NewConsumer(
 	}
 	if requestTimeout <= 0 {
 		return nil, fmt.Errorf("broker request timeout must be positive")
-	}
-	if metrics == nil {
-		return nil, fmt.Errorf("consumer metrics are required")
 	}
 	if logger == nil {
 		return nil, fmt.Errorf("consumer logger is required")
@@ -66,7 +56,7 @@ func NewConsumer(
 		Topic:          topic,
 		GroupID:        group,
 		CommitInterval: 0,
-	}), limit: parallelism, requestTimeout: requestTimeout, logger: logger, metrics: metrics}, nil
+	}), limit: parallelism, requestTimeout: requestTimeout, logger: logger}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHandler) error {
@@ -127,7 +117,6 @@ fetchLoop:
 			continue
 		}
 		fetchBackoff = initialFetchBackoff
-		c.metrics.ConsumerLag(runCtx, c.reader.Stats().Lag)
 
 		mu.Lock()
 		queue := queues[message.Partition]
@@ -235,7 +224,6 @@ func (c *Consumer) processMessage(
 		recordConsumeError(span, err)
 		return fmt.Errorf("commit Kafka message offset: %w", err)
 	}
-	c.metrics.ConsumerLag(messageCtx, c.reader.Stats().Lag)
 	return nil
 }
 

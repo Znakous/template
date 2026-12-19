@@ -2,6 +2,10 @@
 ```sh
 tripgoctl cluster start
 tripgoctl environment start
+# для kafka-exporter
+kubectl apply -f deploy/kafka-exporter.yaml
+kubectl rollout restart deployment/prometheus -n tripgo-lab-04
+kubectl rollout status deployment/prometheus -n tripgo-lab-04
 tripgoctl connect
 ```
 накат
@@ -171,13 +175,23 @@ flowchart TD
 - `tripgo.events.published` — опубликованные события, атрибуты `event_type` и
   `result` (`ok` или `error`);
 - `tripgo.commands.consumed` — результат обработки команды: `ok`, `duplicate`
-  или `dlq`;
-- `tripgo.consumer.lag` — lag consumer-а
+  или `dlq`.
 
 Рост lag означает, что consumer не успевает за топиком; `dlq` показывает
 сообщения, которые не удалось обработать. `error` у событий означает, что
 producer получил ошибку публикации: событие может не попасть в Kafka, а при
 потере подтверждения после записи результат публикации неопределён.
+
+Настроил отдельно Kafka Exporter в кубере, чтобы лаг снимался в независимости от лайфтайма самого приложения
+
+Это после tr
+```sh
+kubectl apply -f deploy/kafka-exporter.yaml
+kubectl rollout restart deployment/prometheus -n tripgo-lab-04
+kubectl rollout status deployment/prometheus -n tripgo-lab-04
+```
+
+В Prometheus тперь метрика kafka_consumergroup_lag по топикам, консюмер-группам и партициям красиво разложена
 
 Пример команды (ключ `driver_id` <- порядок событий по водителю важен)
 

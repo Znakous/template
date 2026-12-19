@@ -8,13 +8,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	kafkago "github.com/segmentio/kafka-go"
 )
 
 func TestNewConsumerRequiresPositiveParallelism(t *testing.T) {
 	for _, parallelism := range []int{0, -1} {
-		if _, err := NewConsumer([]string{"localhost:9092"}, "topic", "group", parallelism, time.Second, nil, slog.Default()); err == nil {
+		if _, err := NewConsumer([]string{"localhost:9092"}, "topic", "group", parallelism, time.Second, slog.Default()); err == nil {
 			t.Errorf("NewConsumer() with parallelism %d expected error", parallelism)
 		}
 	}
@@ -80,10 +78,9 @@ func TestConsumerRetriesFetchFailure(t *testing.T) {
 		fetchResults: []fetchResult{{err: errors.New("temporary broker failure")}, {message: message}},
 		committed:    make(chan Message, 1),
 	}
-	metrics := &testConsumerMetrics{}
 	consumer := &Consumer{
 		reader: reader, limit: 1, requestTimeout: time.Second,
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: metrics,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	handled := make(chan struct{})
 	done := make(chan error, 1)
@@ -119,7 +116,7 @@ func TestConsumerForceStopCancelsActiveHandler(t *testing.T) {
 	}
 	consumer := &Consumer{
 		reader: reader, limit: 1, requestTimeout: time.Second,
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: &testConsumerMetrics{},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -161,7 +158,7 @@ func TestConsumerCancellationInterruptsFetchBackoff(t *testing.T) {
 	}
 	consumer := &Consumer{
 		reader: reader, limit: 1, requestTimeout: time.Second,
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: &testConsumerMetrics{},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -220,10 +217,4 @@ func (r *testConsumerReader) CommitMessages(_ context.Context, messages ...Messa
 	return nil
 }
 
-func (*testConsumerReader) Stats() kafkago.ReaderStats { return kafkago.ReaderStats{} }
-
 func (*testConsumerReader) Close() error { return nil }
-
-type testConsumerMetrics struct{}
-
-func (*testConsumerMetrics) ConsumerLag(context.Context, int64) {}
