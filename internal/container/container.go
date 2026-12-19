@@ -29,6 +29,7 @@ import (
 	"github.com/Znakous/template/internal/infra/kafka"
 	"github.com/Znakous/template/internal/infra/postgres"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
+	"github.com/Znakous/template/internal/infra/ratelimiter"
 	"github.com/Znakous/template/internal/infra/telemetry"
 	"github.com/Znakous/template/internal/positionstream"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
@@ -36,6 +37,7 @@ import (
 	repoProcessedCommand "github.com/Znakous/template/internal/repository/processedcommand"
 	repoHistory "github.com/Znakous/template/internal/repository/status_history"
 	repoTrip "github.com/Znakous/template/internal/repository/trip"
+	"github.com/Znakous/template/internal/retry"
 	positiontelemetry "github.com/Znakous/template/internal/telemetry"
 	positionu "github.com/Znakous/template/internal/usecase/position"
 	createu "github.com/Znakous/template/internal/usecase/trip/create"
@@ -110,6 +112,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	retryer, err := retry.New(retry.Config{
+		MaxAttempts: cfg.PushRetryMaxAttempts,
+		Initial:     cfg.PushBackoffInitial,
+		Max:         cfg.PushBackoffMax,
+		Multiplier:  cfg.PushBackoffMultiplier,
+		Jitter:      cfg.PushBackoffJitter,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize retry policy: %w", err)
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg, databaseTracer)
 	if err != nil {
 		return nil, err
@@ -138,7 +151,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			logger.Error("close Kafka producer", "error", err)
 		}
 	})
-	completedEvents := tripcompleted.NewPublisher(kafkaProducer, cfg.TripEventsTopic, kafkaMetrics)
+	retryingKafkaPublisher, err := kafka.NewRetryingPublisher(
+		kafkaProducer, retryer, cfg.BrokerRequestTimeout,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Kafka retry publisher: %w", err)
+	}
+	completedEvents := tripcompleted.NewPublisher(retryingKafkaPublisher, cfg.TripEventsTopic, kafkaMetrics)
 	finishUC := finishu.New(
 		transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
 		completedEvents, positionStreams,
@@ -175,6 +194,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	default:
 		return nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
 	}
+	rateLimiter := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
+	limitedPushClient, err := positions.NewLimitedRequester(pushClient, rateLimiter)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Push Service rate limiter: %w", err)
+	}
+	pushClient = limitedPushClient
+	retryingPushClient, err := push.NewRetryingRequester(pushClient, retryer)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Push Service retry client: %w", err)
+	}
+	pushClient = retryingPushClient
 	positionPool, err := positions.New(
 		positionUC,
 		pushClient,
@@ -210,7 +240,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, fmt.Errorf("start position worker pool: %w", err)
 	}
 	commandHandler := tripcommand.NewConsumer(createUC, kafkaMetrics)
-	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(kafkaProducer, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
+	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(retryingKafkaPublisher, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
 	consumerCtx, cancelConsumer := context.WithCancel(ctx)
 	consumerDone := make(chan struct{})
 	var consumerErr error

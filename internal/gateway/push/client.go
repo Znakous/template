@@ -19,7 +19,9 @@ import (
 )
 
 type ClientError struct {
-	StatusCode int
+	StatusCode    int
+	RetryAfter    time.Duration
+	HasRetryAfter bool
 }
 
 func (e *ClientError) Error() string {
@@ -47,6 +49,15 @@ type request struct {
 	RecipientID string            `json:"recipient_id"`
 	Kind        string            `json:"kind"`
 	Data        map[string]string `json:"data"`
+}
+
+type requestIDContextKey struct{}
+
+func requestID(ctx context.Context) string {
+	if id, ok := ctx.Value(requestIDContextKey{}).(string); ok {
+		return id
+	}
+	return uuid.NewString()
 }
 
 type Client struct {
@@ -82,7 +93,7 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 	defer span.End()
 
 	body, err := json.Marshal(request{
-		RequestID:   uuid.NewString(),
+		RequestID:   requestID(ctx),
 		RecipientID: driverID.String(),
 		Kind:        "REQUEST_POSITION",
 		Data:        map[string]string{"trip_id": tripID.String()},
@@ -118,7 +129,12 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 		var err error
 		switch {
 		case response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError:
-			err = &ClientError{StatusCode: response.StatusCode}
+			retryAfter, hasRetryAfter := parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+			err = &ClientError{
+				StatusCode:    response.StatusCode,
+				RetryAfter:    retryAfter,
+				HasRetryAfter: response.StatusCode == http.StatusTooManyRequests && hasRetryAfter,
+			}
 		case response.StatusCode >= http.StatusInternalServerError:
 			err = &ServerError{StatusCode: response.StatusCode}
 		default:

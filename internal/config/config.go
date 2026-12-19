@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -32,6 +33,13 @@ type Config struct {
 	PushHTTPURL             string
 	PushGRPCAddr            string
 	PushRequestTimeout      time.Duration
+	PushRetryMaxAttempts    int
+	PushBackoffInitial      time.Duration
+	PushBackoffMax          time.Duration
+	PushBackoffMultiplier   float64
+	PushBackoffJitter       float64
+	PushRateLimitRPS        float64
+	PushRateLimitBurst      int
 	BrokerBrokers           []string
 	TripEventsTopic         string
 	TripCommandsTopic       string
@@ -120,6 +128,37 @@ func Load() (Config, error) {
 	if cfg.PushRequestTimeout, err = requiredDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
 		return Config{}, err
 	}
+	if cfg.PushRetryMaxAttempts, err = requiredPositiveInt("PUSH_RETRY_MAX_ATTEMPTS"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushBackoffInitial, err = requiredDuration("PUSH_BACKOFF_INITIAL"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushBackoffMax, err = requiredDuration("PUSH_BACKOFF_MAX"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushBackoffInitial > cfg.PushBackoffMax {
+		return Config{}, fmt.Errorf("PUSH_BACKOFF_INITIAL must not exceed PUSH_BACKOFF_MAX")
+	}
+	if cfg.PushBackoffMultiplier, err = requiredPositiveFloat("PUSH_BACKOFF_MULTIPLIER"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushBackoffMultiplier < 1 {
+		return Config{}, fmt.Errorf("PUSH_BACKOFF_MULTIPLIER must be at least 1")
+	}
+	if cfg.PushBackoffJitter, err = requiredFloatInRange("PUSH_BACKOFF_JITTER", 0, 1); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushBackoffJitter == 0 {
+		return Config{}, fmt.Errorf("PUSH_BACKOFF_JITTER must be greater than 0")
+	}
+	if cfg.PushRateLimitRPS, err = requiredPositiveFloat("PUSH_RATE_LIMIT_RPS"); err != nil {
+		return Config{}, err
+	}
+	if cfg.PushRateLimitBurst, err = requiredPositiveInt("PUSH_RATE_LIMIT_BURST"); err != nil {
+		return Config{}, err
+	}
+
 	cfg.BrokerBrokers = strings.Split(optional("BROKER_BROKERS", ""), ",")
 	for i := range cfg.BrokerBrokers {
 		cfg.BrokerBrokers[i] = strings.TrimSpace(cfg.BrokerBrokers[i])
@@ -224,6 +263,30 @@ func requiredPositiveInt(name string) (int, error) {
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed <= 0 {
 		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return parsed, nil
+}
+
+func requiredPositiveFloat(name string) (float64, error) {
+	value, err := required(name)
+	if err != nil {
+		return 0.0, err
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed <= 0 || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+		return 0, fmt.Errorf("%s must be a positive finite number", name)
+	}
+	return parsed, nil
+}
+
+func requiredFloatInRange(name string, min, max float64) (float64, error) {
+	value, err := required(name)
+	if err != nil {
+		return 0, err
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < min || parsed > max {
+		return 0, fmt.Errorf("%s must be between %g and %g", name, min, max)
 	}
 	return parsed, nil
 }
