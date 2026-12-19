@@ -25,7 +25,10 @@ func runMain() int {
 	defer stop()
 
 	if err := run(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "trip service stopped with an error: %v\n", err)
+		_, err := fmt.Fprintf(os.Stderr, "trip service stopped with an error: %v\n", err)
+		if err != nil {
+			return 1
+		}
 		return 1
 	}
 	return 0
@@ -70,17 +73,42 @@ func run(ctx context.Context) error {
 	app.Logger.Info("trip service started", "addr", cfg.HTTPAddr)
 	app.Logger.Info("gRPC trip service started", "addr", cfg.GRPCAddr)
 
-	select {
-	case <-appCtx.Done():
-	case err := <-serverErrors:
+	trigger, serveErr := waitForShutdown(appCtx, app.BackgroundDone(), serverErrors)
+	switch trigger {
+	case shutdownByContext, shutdownByBackground:
+		return shutdown(server, app.GRPCServer, app)
+	case shutdownByServer:
 		shutdownErr := shutdown(server, app.GRPCServer, app)
-		if !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, googlegrpc.ErrServerStopped) {
-			return errors.Join(fmt.Errorf("serve: %w", err), shutdownErr)
+		if !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, googlegrpc.ErrServerStopped) {
+			return errors.Join(fmt.Errorf("serve: %w", serveErr), shutdownErr)
 		}
 		return shutdownErr
+	default:
+		return errors.New("unknown shutdown trigger")
 	}
+}
 
-	return shutdown(server, app.GRPCServer, app)
+type shutdownTrigger uint8
+
+const (
+	shutdownByContext shutdownTrigger = iota
+	shutdownByBackground
+	shutdownByServer
+)
+
+func waitForShutdown(
+	ctx context.Context,
+	backgroundDone <-chan struct{},
+	serverErrors <-chan error,
+) (shutdownTrigger, error) {
+	select {
+	case <-ctx.Done():
+		return shutdownByContext, nil
+	case <-backgroundDone:
+		return shutdownByBackground, nil
+	case err := <-serverErrors:
+		return shutdownByServer, err
+	}
 }
 
 func shutdown(server *http.Server, grpcServer *googlegrpc.Server, app *container.Container) error {

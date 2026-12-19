@@ -52,6 +52,7 @@ type Container struct {
 	close           func()
 	stopBackground  func(context.Context) error
 	stopStreams     func()
+	backgroundDone  <-chan struct{}
 }
 
 func (c *Container) Close() {
@@ -71,6 +72,10 @@ func (c *Container) StopStreams() {
 	if c.stopStreams != nil {
 		c.stopStreams()
 	}
+}
+
+func (c *Container) BackgroundDone() <-chan struct{} {
+	return c.backgroundDone
 }
 
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
@@ -204,13 +209,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	commandHandler := tripcommand.NewConsumer(createUC, kafkaMetrics)
 	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(kafkaProducer, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
 	consumerCtx, cancelConsumer := context.WithCancel(ctx)
-	consumerDone := make(chan error, 1)
+	consumerDone := make(chan struct{})
+	var consumerErr error
 	go func() {
-		err := commandConsumer.Run(consumerCtx, commandHandler.Handle, deadLetterPublisher.Publish)
-		if err != nil {
-			logger.Error("Kafka command consumer stopped", "error", err)
+		consumerErr = commandConsumer.Run(consumerCtx, commandHandler.Handle, deadLetterPublisher.Publish)
+		if consumerErr != nil {
+			logger.Error("Kafka command consumer stopped", "error", consumerErr)
+		} else if consumerCtx.Err() == nil {
+			consumerErr = errors.New("Kafka command consumer stopped unexpectedly")
+			logger.Error("Kafka command consumer stopped", "error", consumerErr)
 		}
-		consumerDone <- err
+		close(consumerDone)
 	}()
 	closers = append(closers, cancelConsumer)
 
@@ -243,6 +252,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		Handler:         handler,
 		GRPCServer:      grpcServer,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		backgroundDone:  consumerDone,
 		close: func() {
 			cleanup()
 		},
@@ -251,12 +261,14 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			cancelConsumer()
 			var stopErr error
 			select {
-			case err := <-consumerDone:
-				stopErr = err
+			case <-consumerDone:
 			case <-stopCtx.Done():
 				stopErr = stopCtx.Err()
 				commandConsumer.ForceStop()
 				<-consumerDone
+			}
+			if stopErr == nil {
+				stopErr = consumerErr
 			}
 			positionErr := positionPool.Stop(stopCtx)
 			if stopErr != nil || positionErr != nil {
