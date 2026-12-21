@@ -57,7 +57,7 @@ func TestCacheExpiresEntriesAndEvictsLeastRecentlyUsed(t *testing.T) {
 	if requests["miss"] != 4 || requests["hit"] != 1 {
 		t.Fatalf("cache request metrics = %v, want 4 misses and 1 hit", requests)
 	}
-	if evictions["lru"] != 2 || evictions["ttl"] != 2 {
-		t.Fatalf("cache eviction metrics = %v, want 2 LRU and 2 TTL evictions", evictions)
+	if evictions["size"] != 2 || evictions["ttl"] != 2 {
+		t.Fatalf("cache eviction metrics = %v, want 2 size and 2 TTL evictions", evictions)
 	}
 }

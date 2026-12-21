@@ -22,7 +22,7 @@ func TestBackoffSequence(t *testing.T) {
 	}, 0.5, &delays)
 
 	calls := 0
-	err := retryer.Do(context.Background(), func(context.Context) error {
+	err := retryer.Do(context.Background(), "test", func(context.Context) error {
 		calls++
 		if calls < 4 {
 			return errors.New("temporary")
@@ -48,7 +48,7 @@ func TestBackoffCapsAtMaximum(t *testing.T) {
 	}, 0.5, &delays)
 
 	calls := 0
-	_ = retryer.Do(context.Background(), func(context.Context) error {
+	_ = retryer.Do(context.Background(), "test", func(context.Context) error {
 		calls++
 		return errors.New("temporary")
 	}, func(error) bool { return true }, nil)
@@ -85,7 +85,7 @@ func TestRetryAfterOverridesBackoff(t *testing.T) {
 	}, 0, &delays)
 
 	calls := 0
-	err := retryer.Do(context.Background(), func(context.Context) error {
+	err := retryer.Do(context.Background(), "test", func(context.Context) error {
 		calls++
 		if calls == 1 {
 			return errors.New("rate limited")
@@ -112,7 +112,7 @@ func TestNonRetryableErrorIsNotRetried(t *testing.T) {
 
 	calls := 0
 	wantErr := errors.New("invalid request")
-	err := retryer.Do(context.Background(), func(context.Context) error {
+	err := retryer.Do(context.Background(), "test", func(context.Context) error {
 		calls++
 		return wantErr
 	}, func(error) bool { return false }, nil)
@@ -158,7 +158,7 @@ func TestCancelledContextStopsBeforeNextAttempt(t *testing.T) {
 	}
 
 	calls := 0
-	err = retryer.Do(ctx, func(context.Context) error {
+	err = retryer.Do(ctx, "test", func(context.Context) error {
 		calls++
 		return errors.New("temporary")
 	}, func(error) bool { return true }, nil)
@@ -186,7 +186,7 @@ func TestAttemptTimeoutsStayWithinTaskDeadline(t *testing.T) {
 
 	parentDeadline, _ := ctx.Deadline()
 	calls := 0
-	err := retryer.Do(ctx, func(attemptCtx context.Context) error {
+	err := retryer.Do(ctx, "test", func(attemptCtx context.Context) error {
 		calls++
 		attemptDeadline, ok := attemptCtx.Deadline()
 		if !ok {
@@ -235,7 +235,7 @@ func TestRetryerSerializesRandomSourceAcrossConcurrentCalls(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			calls := 0
-			_ = retryer.Do(context.Background(), func(context.Context) error {
+			_ = retryer.Do(context.Background(), "test", func(context.Context) error {
 				calls++
 				if calls == 1 {
 					return errors.New("temporary")

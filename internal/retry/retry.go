@@ -7,6 +7,10 @@ import (
 	"math/rand"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type Config struct {
@@ -29,6 +33,7 @@ type Retryer struct {
 	randomMu sync.Mutex
 	random   func() float64
 	wait     WaitFunc
+	attempts metric.Int64Counter
 }
 
 func New(config Config) (*Retryer, error) {
@@ -54,17 +59,25 @@ func NewWithDependencies(config Config, random func() float64, wait WaitFunc) (*
 	if wait == nil {
 		return nil, fmt.Errorf("retry wait function is required")
 	}
-	return &Retryer{config: config, random: random, wait: wait}, nil
+	attempts, err := otel.Meter("trip-service").Int64Counter("tripgo.retry.attempts")
+	if err != nil {
+		return nil, fmt.Errorf("create retry attempts counter: %w", err)
+	}
+	return &Retryer{config: config, random: random, wait: wait, attempts: attempts}, nil
 }
 
 func (r *Retryer) Do(
 	ctx context.Context,
+	operationName string,
 	operation Operation,
 	retryable RetryableFunc,
 	retryAfter RetryAfterFunc,
 ) error {
 	if ctx == nil {
 		return fmt.Errorf("retry context is required")
+	}
+	if operationName == "" {
+		return fmt.Errorf("retry operation name is required")
 	}
 	if operation == nil {
 		return fmt.Errorf("retry operation is required")
@@ -73,18 +86,30 @@ func (r *Retryer) Do(
 		return fmt.Errorf("retry classifier is required")
 	}
 
+	retryPending := false
 	for attempt := 0; attempt < r.config.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
+			if retryPending {
+				r.record(ctx, operationName, "exhausted")
+			}
 			return err
+		}
+		if retryPending {
+			r.record(ctx, operationName, "retry")
 		}
 
 		attemptCtx, cancel := contextForAttempt(ctx, r.config.MaxAttempts-attempt)
 		err := operation(attemptCtx)
 		cancel()
 		if err == nil {
+			r.record(ctx, operationName, "success")
 			return nil
 		}
-		if !retryable(err) || attempt+1 == r.config.MaxAttempts || ctx.Err() != nil {
+		if !retryable(err) {
+			return err
+		}
+		if attempt+1 == r.config.MaxAttempts || ctx.Err() != nil {
+			r.record(ctx, operationName, "exhausted")
 			return err
 		}
 
@@ -98,11 +123,20 @@ func (r *Retryer) Do(
 			delay = 0
 		}
 		if err := r.wait(ctx, delay); err != nil {
+			r.record(ctx, operationName, "exhausted")
 			return fmt.Errorf("wait before retry: %w", err)
 		}
+		retryPending = true
 	}
 
 	return fmt.Errorf("retry attempts exhausted without a result")
+}
+
+func (r *Retryer) record(ctx context.Context, operation, outcome string) {
+	r.attempts.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("operation", operation),
+		attribute.String("outcome", outcome),
+	))
 }
 
 func (r *Retryer) backoff(retryIndex int) time.Duration {

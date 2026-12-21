@@ -51,6 +51,7 @@ func (p *RetryingPublisher) Publish(ctx context.Context, message Message) error 
 	defer cancel()
 	return p.retryer.Do(
 		ctx,
+		"kafka.publish",
 		func(attemptCtx context.Context) error {
 			return p.publisher.Publish(attemptCtx, message)
 		},

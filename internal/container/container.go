@@ -185,7 +185,10 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 	closers = append(closers, closePushClient)
-	rateLimiter := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
+	rateLimiter, err := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Push Service rate limiter: %w", err)
+	}
 	limitedPushClient, err := positions.NewLimitedRequester(pushClient, rateLimiter)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Push Service rate limiter: %w", err)

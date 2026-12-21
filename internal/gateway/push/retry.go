@@ -43,6 +43,7 @@ func (r *RetryingRequester) RequestPosition(ctx context.Context, driverID, tripI
 	ctx = context.WithValue(ctx, requestIDContextKey{}, uuid.NewString())
 	return r.retryer.Do(
 		ctx,
+		"push",
 		func(attemptCtx context.Context) error {
 			return r.requester.RequestPosition(attemptCtx, driverID, tripID)
 		},

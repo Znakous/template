@@ -21,7 +21,7 @@ func (c *Cache) insertLocked(ctx context.Context, s *shard, id uuid.UUID, value 
 		}
 		oldestID := oldest.Value.(uuid.UUID)
 		c.removeEntryLocked(s, oldestID)
-		c.metrics.eviction(ctx, "lru")
+		c.metrics.eviction(ctx, "size")
 	}
 	element := s.lru.PushFront(id)
 	s.entries[id] = &entry{

@@ -19,14 +19,24 @@ type RateLimiter struct {
 	tokens    float64
 	last      time.Time
 	now       func() time.Time
+	wait      func(context.Context, time.Duration) error
 	decisions metric.Int64Counter
 }
 
-func New(rps float64, burst int) *RateLimiter {
+func New(rps float64, burst int) (*RateLimiter, error) {
 	return NewWithClock(rps, burst, time.Now)
 }
 
-func NewWithClock(rps float64, burst int, now func() time.Time) *RateLimiter {
+func NewWithClock(rps float64, burst int, now func() time.Time) (*RateLimiter, error) {
+	return newWithDependencies(rps, burst, now, waitContext)
+}
+
+func newWithDependencies(
+	rps float64,
+	burst int,
+	now func() time.Time,
+	wait func(context.Context, time.Duration) error,
+) (*RateLimiter, error) {
 	if rps <= 0 {
 		rps = 1
 	}
@@ -36,18 +46,25 @@ func NewWithClock(rps float64, burst int, now func() time.Time) *RateLimiter {
 	if now == nil {
 		now = time.Now
 	}
+	if wait == nil {
+		return nil, fmt.Errorf("rate limiter wait function is required")
+	}
 
-	decisions, _ := otel.Meter("trip-service").Int64Counter(
+	decisions, err := otel.Meter("trip-service").Int64Counter(
 		"tripgo.ratelimit.decisions",
 	)
+	if err != nil {
+		return nil, fmt.Errorf("create rate limiter decisions counter: %w", err)
+	}
 	return &RateLimiter{
 		rps:       rps,
 		burst:     float64(burst),
 		tokens:    float64(burst),
 		last:      now(),
 		now:       now,
+		wait:      wait,
 		decisions: decisions,
-	}
+	}, nil
 }
 
 func (l *RateLimiter) refill(now time.Time) {
@@ -71,7 +88,6 @@ func (l *RateLimiter) reserve() time.Duration {
 	l.refill(now)
 	if l.tokens >= 1 {
 		l.tokens--
-		l.record("allowed")
 		return 0
 	}
 	waitSeconds := (1 - l.tokens) / l.rps
@@ -79,53 +95,72 @@ func (l *RateLimiter) reserve() time.Duration {
 	if wait < time.Nanosecond {
 		wait = time.Nanosecond
 	}
-	l.record("wait")
 	return wait
 }
 
-func (l *RateLimiter) Allow() bool {
-	return l.reserve() == 0
+func (l *RateLimiter) allow(ctx context.Context) bool {
+	allowed := l.reserve() == 0
+	if allowed {
+		l.record(ctx, "allowed")
+	} else {
+		l.record(ctx, "throttled")
+	}
+	return allowed
 }
 
-func (l *RateLimiter) Allows(_ *http.Request) bool {
-	return l.Allow()
+func (l *RateLimiter) Allows(request *http.Request) bool {
+	if request == nil {
+		return false
+	}
+	return l.allow(request.Context())
 }
 
 func (l *RateLimiter) Wait(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("rate limiter context is required")
 	}
+	throttled := false
 	for {
 		if err := ctx.Err(); err != nil {
-			l.record("cancelled")
 			return err
 		}
 
 		wait := l.reserve()
 		if wait == 0 {
+			l.record(ctx, "allowed")
 			return nil
 		}
+		if !throttled {
+			l.record(ctx, "throttled")
+			throttled = true
+		}
 
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			l.record("cancelled")
-			return ctx.Err()
-		case <-timer.C:
+		if err := l.wait(ctx, wait); err != nil {
+			return err
 		}
 	}
 }
 
-func (l *RateLimiter) record(result string) {
+func waitContext(ctx context.Context, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (l *RateLimiter) record(ctx context.Context, result string) {
 	if l.decisions != nil {
-		l.decisions.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("result", result)),
+		l.decisions.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "push"),
+			attribute.String("result", result),
+		),
 		)
 	}
 }
