@@ -27,6 +27,7 @@ import (
 	finishh "github.com/Znakous/template/internal/http/trip/finish"
 	geth "github.com/Znakous/template/internal/http/trip/get"
 	tripcache "github.com/Znakous/template/internal/infra/cache"
+	"github.com/Znakous/template/internal/infra/circuitbreaker"
 	"github.com/Znakous/template/internal/infra/kafka"
 	"github.com/Znakous/template/internal/infra/postgres"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
@@ -198,7 +199,19 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize Push Service retry client: %w", err)
 	}
-	pushClient = retryingPushClient
+	pushBreaker, err := circuitbreaker.New(circuitbreaker.Config{
+		FailureThreshold: cfg.PushCircuitBreaker.FailureThreshold,
+		OpenTimeout:      cfg.PushCircuitBreaker.OpenTimeout,
+		SuccessThreshold: cfg.PushCircuitBreaker.SuccessThreshold,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
+	}
+	circuitBreakingPushClient, err := push.NewCircuitBreakingRequester(retryingPushClient, pushBreaker)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
+	}
+	pushClient = circuitBreakingPushClient
 	positionPool, err := positions.New(
 		positionUC,
 		pushClient,

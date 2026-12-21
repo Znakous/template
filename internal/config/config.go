@@ -40,6 +40,7 @@ type Config struct {
 	PushBackoffJitter       float64
 	PushRateLimitRPS        float64
 	PushRateLimitBurst      int
+	PushCircuitBreaker      CircuitBreakerConfig
 	CacheTTL                time.Duration
 	CacheMaxEntries         int
 	CacheShards             int
@@ -55,6 +56,12 @@ type Config struct {
 	OTELExporterOTLPEndpoint string
 	OTELExporterOTLPProtocol string
 	OTLPTracesSampler        string
+}
+
+type CircuitBreakerConfig struct {
+	FailureThreshold int
+	OpenTimeout      time.Duration
+	SuccessThreshold int
 }
 
 func Load() (Config, error) {
@@ -193,6 +200,15 @@ func loadPushConfig(cfg *Config) error {
 	if cfg.PushRateLimitBurst, err = requiredPositiveInt("PUSH_RATE_LIMIT_BURST"); err != nil {
 		return err
 	}
+	if cfg.PushCircuitBreaker.FailureThreshold, err = optionalPositiveInt("PUSH_CIRCUIT_BREAKER_FAILURE_THRESHOLD", 5); err != nil {
+		return err
+	}
+	if cfg.PushCircuitBreaker.OpenTimeout, err = optionalDuration("PUSH_CIRCUIT_BREAKER_OPEN_TIMEOUT", 30*time.Second); err != nil {
+		return err
+	}
+	if cfg.PushCircuitBreaker.SuccessThreshold, err = optionalPositiveInt("PUSH_CIRCUIT_BREAKER_SUCCESS_THRESHOLD", 2); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -299,6 +315,18 @@ func optionalDuration(name string, fallback time.Duration) (time.Duration, error
 		return fallback, nil
 	}
 	return requiredDuration(name)
+}
+
+func optionalPositiveInt(name string, fallback int) (int, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return parsed, nil
 }
 
 func requiredInt32(name string) (int32, error) {

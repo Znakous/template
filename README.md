@@ -26,6 +26,16 @@ POSITION_QUEUE_SIZE=100
 PUSH_HTTP_URL=http://localhost:8090
 PUSH_REQUEST_TIMEOUT=1s
 BROKER_REQUEST_TIMEOUT=2s
+PUSH_RETRY_MAX_ATTEMPTS=3
+PUSH_BACKOFF_INITIAL=100ms
+PUSH_BACKOFF_MAX=2s
+PUSH_BACKOFF_MULTIPLIER=2.0
+PUSH_BACKOFF_JITTER=0.2
+PUSH_RATE_LIMIT_RPS=20
+PUSH_RATE_LIMIT_BURST=40
+PUSH_CIRCUIT_BREAKER_FAILURE_THRESHOLD=5
+PUSH_CIRCUIT_BREAKER_OPEN_TIMEOUT=30s
+PUSH_CIRCUIT_BREAKER_SUCCESS_THRESHOLD=2
 CACHE_TTL=30s
 CACHE_MAX_ENTRIES=10000
 CACHE_SHARDS=16
@@ -97,6 +107,24 @@ retry.
 Повторная публикация Kafka может привести к дубликату, если брокер принял запись,
 но подтверждение потерялось. Тогда повторится то же сообщение с тем же event ID и ключом. Полная exactly-once гарантия этим механизмом не
 обеспечивается
+
+### Circuit breaker Push Service
+
+Breaker общий для воркеров и оборачивает весь вызов с retry. После
+PUSH_CIRCUIT_BREAKER_FAILURE_THRESHOLD последовательных временных ошибок он
+переходит в open на PUSH_CIRCUIT_BREAKER_OPEN_TIMEOUT и сразу возвращает
+ошибку без ожидания лимитера, retry или сетевого вызова. Ошибка учитывается
+worker pool как неуспешная задача. Ответы клиента, которые не относятся к
+временным ошибкам, не открывают breaker.
+
+После паузы первый вызов переводит breaker в half-open; он пропускает не более
+PUSH_CIRCUIT_BREAKER_SUCCESS_THRESHOLD проб одновременно. Ошибка пробы снова
+открывает breaker, а заданное число успешных проб закрывает его. При настройках
+по умолчанию пороги равны 5 ошибок, 30 секунд и 2 успешных пробы. Переходы
+экспортируются в tripgo.circuitbreaker.transitions с атрибутами
+operation="push" и state="closed"|"open"|"half_open". После восстановления
+Push состояние изменится на half-open при следующем запросе после паузы; для
+возврата в closed нужны успешные пробы.
 
 ## Вариант B — in-memory cache поездок
 
