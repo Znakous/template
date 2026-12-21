@@ -26,6 +26,7 @@ import (
 	createh "github.com/Znakous/template/internal/http/trip/create"
 	finishh "github.com/Znakous/template/internal/http/trip/finish"
 	geth "github.com/Znakous/template/internal/http/trip/get"
+	tripcache "github.com/Znakous/template/internal/infra/cache"
 	"github.com/Znakous/template/internal/infra/kafka"
 	"github.com/Znakous/template/internal/infra/postgres"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
@@ -131,13 +132,24 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	transactions := transaction.New(pool, cfg.DatabaseQueryTimeout)
 	tripRepo := repoTrip.New(pool)
+	tripCache, err := tripcache.New(tripRepo, tripcache.Config{
+		TTL:        cfg.CacheTTL,
+		MaxEntries: cfg.CacheMaxEntries,
+		Shards:     cfg.CacheShards,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize trip cache: %w", err)
+	}
+	if err := tripCache.Start(ctx); err != nil {
+		return nil, fmt.Errorf("start trip cache cleaner: %w", err)
+	}
+	closers = append(closers, tripCache.Close)
 	idempotencyRepo := repoIdempotency.New(pool)
 	historyRepo := repoHistory.New(pool)
 	positionRepo := repoPosition.New(pool)
 	positionStreams := positionstream.New()
 	closers = append(closers, positionStreams.Close)
-
-	getUC := getu.New(tripRepo, cfg.DatabaseQueryTimeout)
+	getUC := getu.New(tripCache, cfg.DatabaseQueryTimeout)
 	kafkaMetrics, err := positiontelemetry.NewKafkaMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka metrics: %w", err)
@@ -162,11 +174,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
 		completedEvents, positionStreams,
 	)
+	finishUC.SetTripCacheInvalidator(tripCache)
 	positionMetrics, err := positiontelemetry.NewPositionMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("initialize position metrics: %w", err)
 	}
 	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics, positionStreams)
+	positionUC.SetTripCacheInvalidator(tripCache)
 
 	var pushClient positions.PositionRequester
 	var closePushClient func()
@@ -224,6 +238,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
 		repoProcessedCommand.New(pool),
 	)
+	createUC.SetTripCacheInvalidator(tripCache)
 	commandConsumer, err := kafka.NewConsumer(
 		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers,
 		cfg.BrokerRequestTimeout, logger,
@@ -264,7 +279,10 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	healthHandler := healthh.New(readiness)
 	positionHandler := positionhttp.New(positionUC, positionPool, logger)
 
-	handler := httpx.NewRouter(createHandler, getHandler, finishHandler, healthHandler, positionHandler, logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests)
+	handler := httpx.NewRouter(
+		createHandler, getHandler, finishHandler, healthHandler, positionHandler,
+		logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests,
+	)
 
 	createGRPCHandler := creategrpc.New(createUC)
 	getGRPCHandler := getgrpc.New(getUC)
@@ -309,7 +327,9 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			}
 			return nil
 		},
-		stopStreams: positionStreams.Close,
+		stopStreams: func() {
+			positionStreams.Close()
+		},
 	}
 	initialized = true
 	return container, nil

@@ -40,6 +40,9 @@ type Config struct {
 	PushBackoffJitter       float64
 	PushRateLimitRPS        float64
 	PushRateLimitBurst      int
+	CacheTTL                time.Duration
+	CacheMaxEntries         int
+	CacheShards             int
 	BrokerBrokers           []string
 	TripEventsTopic         string
 	TripCommandsTopic       string
@@ -157,6 +160,18 @@ func Load() (Config, error) {
 	}
 	if cfg.PushRateLimitBurst, err = requiredPositiveInt("PUSH_RATE_LIMIT_BURST"); err != nil {
 		return Config{}, err
+	}
+	if cfg.CacheTTL, err = requiredDuration("CACHE_TTL"); err != nil {
+		return Config{}, err
+	}
+	if cfg.CacheMaxEntries, err = requiredPositiveInt("CACHE_MAX_ENTRIES"); err != nil {
+		return Config{}, err
+	}
+	if cfg.CacheShards, err = requiredPositiveInt("CACHE_SHARDS"); err != nil {
+		return Config{}, err
+	}
+	if cfg.CacheMaxEntries < cfg.CacheShards {
+		return Config{}, fmt.Errorf("CACHE_MAX_ENTRIES must be at least CACHE_SHARDS")
 	}
 
 	cfg.BrokerBrokers = strings.Split(optional("BROKER_BROKERS", ""), ",")

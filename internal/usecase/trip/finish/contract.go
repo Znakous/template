@@ -34,4 +34,8 @@ type (
 	tripFinishedNotifier interface {
 		Finish(tripID uuid.UUID)
 	}
+
+	tripCacheInvalidator interface {
+		Invalidate(tripID uuid.UUID)
+	}
 )

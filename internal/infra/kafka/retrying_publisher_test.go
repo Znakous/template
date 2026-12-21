@@ -40,8 +40,9 @@ func TestRetryingPublisherRetriesKafkaRetriableError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := retrying.Publish(context.Background(), Message{Topic: "events"}); err == nil {
-		t.Fatal("Publish() error = nil, want retriable error after max attempts")
+	err = retrying.Publish(context.Background(), Message{Topic: "events"})
+	if !errors.Is(err, kerr.LeaderNotAvailable) {
+		t.Fatalf("Publish() error = %v, want %v after max attempts", err, kerr.LeaderNotAvailable)
 	}
 	if publisher.calls != 3 {
 		t.Fatalf("Publish() called %d times, want 3", publisher.calls)

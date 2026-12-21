@@ -26,6 +26,7 @@ type Usecase struct {
 	metrics           metrics
 	logger            *slog.Logger
 	processedCommands processedCommandsRepository
+	cache             tripCacheInvalidator
 }
 
 func New(
@@ -51,6 +52,10 @@ func New(
 		usecase.processedCommands = processedCommands[0]
 	}
 	return usecase
+}
+
+func (u *Usecase) SetTripCacheInvalidator(cache tripCacheInvalidator) {
+	u.cache = cache
 }
 
 func (u *Usecase) CreateFromCommand(ctx context.Context, in Input, commandID uuid.UUID) (Output, bool, error) {
@@ -99,6 +104,9 @@ func (u *Usecase) CreateFromCommand(ctx context.Context, in Input, commandID uui
 	if err != nil {
 		return Output{}, false, fmt.Errorf("create trip from command: %w", err)
 	}
+	if u.cache != nil {
+		u.cache.Invalidate(t.ID)
+	}
 	u.metrics.TripCreated(ctx)
 	u.logger.Info("trip created from command", "trip_id", t.ID.String(), "command_id", commandID.String())
 	return Output{Trip: *t, Created: true}, false, nil
@@ -131,6 +139,9 @@ func (u *Usecase) Create(ctx context.Context, in Input, idempotencyKey *uuid.UUI
 	for range 2 {
 		created, err := u.insertTrip(ctx, *t, idempotencyKey, requestHash)
 		if err == nil {
+			if u.cache != nil {
+				u.cache.Invalidate(created.ID)
+			}
 			u.metrics.TripCreated(ctx)
 			u.logger.Info("trip created", "trip_id", created.ID.String())
 			return Output{Trip: created, Created: true}, nil

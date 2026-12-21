@@ -15,6 +15,12 @@ import (
 	"github.com/Znakous/template/internal/usecase/trip/finish"
 )
 
+type tripCacheInvalidatorFunc func(uuid.UUID)
+
+func (f tripCacheInvalidatorFunc) Invalidate(id uuid.UUID) {
+	f(id)
+}
+
 func newUsecase(t *testing.T, ctrl *gomock.Controller) (
 	*finish.Usecase,
 	*MocktxManager,
@@ -44,6 +50,10 @@ func TestFinish_Success(t *testing.T) {
 		tx, trips, history, time.Second, metrics,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, streams,
 	)
+	var invalidatedID uuid.UUID
+	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
+		invalidatedID = id
+	}))
 
 	finished := trip.Trip{
 		ID:        uuid.New(),
@@ -65,6 +75,9 @@ func TestFinish_Success(t *testing.T) {
 	}
 	if got.ID != finished.ID {
 		t.Fatalf("expected trip %s, got %s", finished.ID, got.ID)
+	}
+	if invalidatedID != finished.ID {
+		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, finished.ID)
 	}
 }
 

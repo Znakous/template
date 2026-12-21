@@ -16,6 +16,12 @@ import (
 	"github.com/Znakous/template/internal/usecase/trip/create"
 )
 
+type tripCacheInvalidatorFunc func(uuid.UUID)
+
+func (f tripCacheInvalidatorFunc) Invalidate(id uuid.UUID) {
+	f(id)
+}
+
 func testUsecase(t *testing.T, ctrl *gomock.Controller) (
 	*create.Usecase,
 	*MocktxManager,
@@ -91,6 +97,10 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 	commandID := uuid.New()
 	uc := create.New(tx, trips, history, idempotency, time.Second, metrics,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)), processed)
+	var invalidatedID uuid.UUID
+	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
+		invalidatedID = id
+	}))
 	processed.EXPECT().Exists(gomock.Any(), commandID).Return(false, nil)
 	processed.EXPECT().Create(gomock.Any(), commandID, gomock.Any()).Return(true, nil)
 
@@ -110,12 +120,19 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 	if duplicate || !out.Created {
 		t.Fatalf("expected created trip, got output=%+v duplicate=%t", out, duplicate)
 	}
+	if invalidatedID != out.Trip.ID {
+		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, out.Trip.ID)
+	}
 }
 
 func TestCreate_Success(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	uc, tx, trips, history, metrics := testUsecase(t, ctrl)
+	var invalidatedID uuid.UUID
+	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
+		invalidatedID = id
+	}))
 
 	tx.EXPECT().Do(gomock.Any(), runInTx()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
@@ -133,6 +150,9 @@ func TestCreate_Success(t *testing.T) {
 	}
 	if out.Trip.Status != trip.StatusActive {
 		t.Fatalf("expected status %q, got %q", trip.StatusActive, out.Trip.Status)
+	}
+	if invalidatedID != out.Trip.ID {
+		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, out.Trip.ID)
 	}
 }
 

@@ -31,3 +31,7 @@ type metrics interface {
 type positionPublisher interface {
 	Publish(position model.TripPosition)
 }
+
+type tripCacheInvalidator interface {
+	Invalidate(tripID uuid.UUID)
+}

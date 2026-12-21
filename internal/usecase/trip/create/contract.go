@@ -57,4 +57,8 @@ type (
 		Create(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
 		Exists(ctx context.Context, commandID uuid.UUID) (bool, error)
 	}
+
+	tripCacheInvalidator interface {
+		Invalidate(tripID uuid.UUID)
+	}
 )

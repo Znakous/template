@@ -20,6 +20,7 @@ type Usecase struct {
 	logger         *slog.Logger
 	eventPublisher completionEventPublisher
 	streams        tripFinishedNotifier
+	cache          tripCacheInvalidator
 }
 
 func New(
@@ -32,7 +33,7 @@ func New(
 	eventPublisher completionEventPublisher,
 	streams tripFinishedNotifier,
 ) *Usecase {
-	usecase := &Usecase{
+	return &Usecase{
 		transactions:   transactions,
 		trips:          trips,
 		history:        history,
@@ -42,7 +43,10 @@ func New(
 		eventPublisher: eventPublisher,
 		streams:        streams,
 	}
-	return usecase
+}
+
+func (u *Usecase) SetTripCacheInvalidator(cache tripCacheInvalidator) {
+	u.cache = cache
 }
 
 func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
@@ -65,6 +69,9 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 	})
 	if err != nil {
 		return trip.Trip{}, fmt.Errorf("finish trip transaction: %w", err)
+	}
+	if u.cache != nil {
+		u.cache.Invalidate(result.ID)
 	}
 	u.metrics.TripCompleted(ctx)
 	u.logger.Info("trip completed", "trip_id", result.ID.String())
