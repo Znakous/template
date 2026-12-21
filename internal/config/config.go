@@ -59,165 +59,208 @@ type Config struct {
 
 func Load() (Config, error) {
 	var cfg Config
+	for _, load := range []func(*Config) error{
+		loadHTTPConfig,
+		loadCoreConfig,
+		loadPositionConfig,
+		loadPushConfig,
+		loadCacheConfig,
+		loadBrokerConfig,
+		loadTelemetryConfig,
+	} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
 
+	return cfg, nil
+}
+
+func loadHTTPConfig(cfg *Config) error {
 	var err error
 	if cfg.HTTPAddr, err = required("HTTP_ADDR"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.GRPCAddr, err = required("GRPC_ADDR"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.HTTPReadTimeout, err = requiredDuration("HTTP_READ_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.HTTPReadHeaderTimeout, err = requiredDuration("HTTP_READ_HEADER_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.HTTPWriteTimeout, err = requiredDuration("HTTP_WRITE_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.HTTPIdleTimeout, err = requiredDuration("HTTP_IDLE_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
+	return nil
+}
+
+func loadCoreConfig(cfg *Config) error {
+	var err error
 	if cfg.DatabaseURL, err = required("DATABASE_URL"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.LogLevel, err = logLevel(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.ShutdownTimeout, err = requiredDuration("SHUTDOWN_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DatabaseMaxConns, err = requiredInt32("DATABASE_MAX_CONNS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DatabaseMinConns, err = requiredInt32("DATABASE_MIN_CONNS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DatabaseMaxConnLifetime, err = requiredDuration("DATABASE_MAX_CONN_LIFETIME"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DatabaseConnectTimeout, err = requiredDuration("DATABASE_CONNECT_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DatabaseQueryTimeout, err = requiredDuration("DATABASE_QUERY_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
+	return nil
+}
+
+func loadPositionConfig(cfg *Config) error {
+	var err error
 	if cfg.PositionCheckInterval, err = requiredDuration("POSITION_CHECK_INTERVAL"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PositionStaleAfter, err = requiredDuration("POSITION_STALE_AFTER"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PositionWorkers, err = requiredPositiveInt("POSITION_WORKERS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PositionQueueSize, err = requiredPositiveInt("POSITION_QUEUE_SIZE"); err != nil {
-		return Config{}, err
+		return err
 	}
+	return nil
+}
+
+func loadPushConfig(cfg *Config) error {
+	var err error
 	cfg.PushTransport = strings.ToLower(optional("PUSH_TRANSPORT", "http"))
 	switch cfg.PushTransport {
 	case "http":
 		if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
-			return Config{}, err
+			return err
 		}
 	case "grpc":
 		if cfg.PushGRPCAddr, err = required("PUSH_GRPC_ADDR"); err != nil {
-			return Config{}, err
+			return err
 		}
 	default:
-		return Config{}, fmt.Errorf("PUSH_TRANSPORT must be http or grpc")
+		return fmt.Errorf("PUSH_TRANSPORT must be http or grpc")
 	}
 	if cfg.PushRequestTimeout, err = requiredDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushRetryMaxAttempts, err = requiredPositiveInt("PUSH_RETRY_MAX_ATTEMPTS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushBackoffInitial, err = requiredDuration("PUSH_BACKOFF_INITIAL"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushBackoffMax, err = requiredDuration("PUSH_BACKOFF_MAX"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushBackoffInitial > cfg.PushBackoffMax {
-		return Config{}, fmt.Errorf("PUSH_BACKOFF_INITIAL must not exceed PUSH_BACKOFF_MAX")
+		return fmt.Errorf("PUSH_BACKOFF_INITIAL must not exceed PUSH_BACKOFF_MAX")
 	}
 	if cfg.PushBackoffMultiplier, err = requiredPositiveFloat("PUSH_BACKOFF_MULTIPLIER"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushBackoffMultiplier < 1 {
-		return Config{}, fmt.Errorf("PUSH_BACKOFF_MULTIPLIER must be at least 1")
+		return fmt.Errorf("PUSH_BACKOFF_MULTIPLIER must be at least 1")
 	}
 	if cfg.PushBackoffJitter, err = requiredFloatInRange("PUSH_BACKOFF_JITTER", 0, 1); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushBackoffJitter == 0 {
-		return Config{}, fmt.Errorf("PUSH_BACKOFF_JITTER must be greater than 0")
+		return fmt.Errorf("PUSH_BACKOFF_JITTER must be greater than 0")
 	}
 	if cfg.PushRateLimitRPS, err = requiredPositiveFloat("PUSH_RATE_LIMIT_RPS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PushRateLimitBurst, err = requiredPositiveInt("PUSH_RATE_LIMIT_BURST"); err != nil {
-		return Config{}, err
+		return err
 	}
+	return nil
+}
+
+func loadCacheConfig(cfg *Config) error {
+	var err error
 	if cfg.CacheTTL, err = requiredDuration("CACHE_TTL"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.CacheMaxEntries, err = requiredPositiveInt("CACHE_MAX_ENTRIES"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.CacheShards, err = requiredPositiveInt("CACHE_SHARDS"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.CacheMaxEntries < cfg.CacheShards {
-		return Config{}, fmt.Errorf("CACHE_MAX_ENTRIES must be at least CACHE_SHARDS")
+		return fmt.Errorf("CACHE_MAX_ENTRIES must be at least CACHE_SHARDS")
 	}
+	return nil
+}
 
+func loadBrokerConfig(cfg *Config) error {
+	var err error
 	cfg.BrokerBrokers = strings.Split(optional("BROKER_BROKERS", ""), ",")
 	for i := range cfg.BrokerBrokers {
 		cfg.BrokerBrokers[i] = strings.TrimSpace(cfg.BrokerBrokers[i])
 	}
 	if len(cfg.BrokerBrokers) == 1 && cfg.BrokerBrokers[0] == "" {
-		return Config{}, fmt.Errorf("BROKER_BROKERS is required")
+		return fmt.Errorf("BROKER_BROKERS is required")
 	}
 	for _, broker := range cfg.BrokerBrokers {
 		if broker == "" {
-			return Config{}, fmt.Errorf("BROKER_BROKERS must not contain empty addresses")
+			return fmt.Errorf("BROKER_BROKERS must not contain empty addresses")
 		}
 	}
 	if cfg.TripEventsTopic, err = required("TRIP_EVENTS_TOPIC"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.TripCommandsTopic, err = required("TRIP_COMMANDS_TOPIC"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.TripCommandsDLQTopic, err = required("TRIP_COMMANDS_DLQ_TOPIC"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.ConsumerGroup, err = required("CONSUMER_GROUP"); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.BrokerRequestTimeout, err = optionalDuration("BROKER_REQUEST_TIMEOUT", 2*time.Second); err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.CommandConsumerWorkers = 4
 	if value := strings.TrimSpace(os.Getenv("COMMAND_CONSUMER_WORKERS")); value != "" {
 		cfg.CommandConsumerWorkers, err = strconv.Atoi(value)
 		if err != nil || cfg.CommandConsumerWorkers <= 0 {
-			return Config{}, fmt.Errorf("COMMAND_CONSUMER_WORKERS must be a positive integer")
+			return fmt.Errorf("COMMAND_CONSUMER_WORKERS must be a positive integer")
 		}
 	}
 	if cfg.DatabaseMaxConns <= 0 || cfg.DatabaseMinConns < 0 || cfg.DatabaseMinConns > cfg.DatabaseMaxConns {
-		return Config{}, fmt.Errorf("DATABASE_MIN_CONNS must be non-negative and no greater than DATABASE_MAX_CONNS")
+		return fmt.Errorf("DATABASE_MIN_CONNS must be non-negative and no greater than DATABASE_MAX_CONNS")
 	}
+	return nil
+}
 
+func loadTelemetryConfig(cfg *Config) error {
 	cfg.OTELServiceName = optional("OTEL_SERVICE_NAME", "trip-service")
 	cfg.OTELExporterOTLPEndpoint = optional("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
 	cfg.OTELExporterOTLPProtocol = optional("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	cfg.OTLPTracesSampler = optional("OTEL_TRACES_SAMPLER", "parentbased_always_on")
-
-	return cfg, nil
+	return nil
 }
 
 func optional(name, fallback string) string {

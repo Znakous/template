@@ -79,11 +79,9 @@ func runMigrations(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-
-	postgresContainer, err := postgresmodule.Run(ctx, "postgres:16-alpine",
+func startPostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	container, err := postgresmodule.Run(ctx, "postgres:16-alpine",
 		postgresmodule.WithDatabase("tripgo"),
 		postgresmodule.WithUsername("tripgo"),
 		postgresmodule.WithPassword("tripgo"),
@@ -92,8 +90,9 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start PostgreSQL: %v", err)
 	}
-	t.Cleanup(func() { _ = postgresContainer.Terminate(context.Background()) })
-	databaseURL, err := postgresContainer.ConnectionString(ctx, "sslmode=disable")
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+
+	databaseURL, err := container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		t.Fatalf("PostgreSQL connection string: %v", err)
 	}
@@ -106,6 +105,30 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		t.Fatalf("PostgreSQL is not ready: %v", err)
 	}
 	runMigrations(t, pool)
+	return pool
+}
+
+func createKafkaTopics(t *testing.T, ctx context.Context, broker string, topics ...string) {
+	t.Helper()
+	adminClient, err := kgo.NewClient(kgo.SeedBrokers(broker))
+	if err != nil {
+		t.Fatalf("create Kafka admin client: %v", err)
+	}
+	t.Cleanup(adminClient.Close)
+	responses, err := kadm.NewClient(adminClient).CreateTopics(ctx, 1, 1, nil, topics...)
+	if err != nil {
+		t.Fatalf("create Kafka test topics: %v", err)
+	}
+	if err := responses.Error(); err != nil {
+		t.Fatalf("create Kafka test topics: %v", err)
+	}
+}
+
+func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	pool := startPostgres(t, ctx)
 
 	broker, stopRedpanda := startRedpanda(t)
 	t.Cleanup(stopRedpanda)
@@ -114,19 +137,9 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 		topic    = "trip.commands.v1"
 		dlqTopic = "trip.commands.v1.dlq"
 	)
-	adminClient, err := kgo.NewClient(kgo.SeedBrokers(broker))
-	if err != nil {
-		t.Fatalf("create Kafka admin client: %v", err)
-	}
-	t.Cleanup(adminClient.Close)
-	responses, err := kadm.NewClient(adminClient).CreateTopics(ctx, 1, 1, nil, topic, dlqTopic)
-	if err != nil {
-		t.Fatalf("create Kafka test topics: %v", err)
-	}
-	if err := responses.Error(); err != nil {
-		t.Fatalf("create Kafka test topics: %v", err)
-	}
+	createKafkaTopics(t, ctx, broker, topic, dlqTopic)
 
+	var err error
 	transactions := transaction.New(pool, 3*time.Second)
 	trips := repoTrip.New(pool)
 	history := repoStatusHistory.New(pool)
@@ -148,11 +161,7 @@ func TestKafkaCommandCreatesTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create DLQ producer: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := dlqProducer.Close(); err != nil {
-			t.Errorf("close DLQ producer: %v", err)
-		}
-	})
+	t.Cleanup(dlqProducer.Close)
 	commandConsumer, err := kafkainfra.NewConsumer(
 		[]string{broker}, topic, "trip-service-integration", 2, 2*time.Second, logger,
 	)

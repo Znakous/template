@@ -38,7 +38,7 @@ func TestRetryingRequesterRetriesServerError(t *testing.T) {
 
 	attempts := 0
 	var requestIDs []string
-	requester, err := NewRetryingRequester(requesterFunc(func(ctx context.Context, _ uuid.UUID, _ uuid.UUID) error {
+	requester, err := NewRetryingRequester(requesterFunc(func(ctx context.Context, _, _ uuid.UUID) error {
 		attempts++
 		requestIDs = append(requestIDs, requestID(ctx))
 		if attempts < 3 {

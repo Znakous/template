@@ -11,9 +11,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+const testTopic = "topic"
+
 func TestNewConsumerRequiresPositiveParallelism(t *testing.T) {
 	for _, parallelism := range []int{0, -1} {
-		if _, err := NewConsumer([]string{"localhost:9092"}, "topic", "group", parallelism, time.Second, slog.Default()); err == nil {
+		if _, err := NewConsumer([]string{"localhost:9092"}, testTopic, "group", parallelism, time.Second, slog.Default()); err == nil {
 			t.Errorf("NewConsumer() with parallelism %d expected error", parallelism)
 		}
 	}
@@ -72,9 +74,9 @@ func TestPartitionQueueBoundsPendingMessages(t *testing.T) {
 func TestConsumerRetriesFetchFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	message := Message{Topic: "topic", Partition: 0, Offset: 3}
+	message := Message{Topic: testTopic, Partition: 0, Offset: 3}
 	client := newTestConsumerClient(
-		fetchBatch{errors: []kgo.FetchError{{Topic: "topic", Partition: 0, Err: errors.New("temporary broker failure")}}},
+		fetchBatch{errors: []kgo.FetchError{{Topic: testTopic, Partition: 0, Err: errors.New("temporary broker failure")}}},
 		fetchBatch{messages: []Message{message}},
 	)
 	consumer := newTestConsumer(client, 1)
@@ -107,11 +109,11 @@ func TestConsumerRetriesFetchFailure(t *testing.T) {
 
 func TestConsumerPausesOnlyPartitionWithFullQueue(t *testing.T) {
 	client := newTestConsumerClient(fetchBatch{messages: []Message{
-		{Topic: "topic", Partition: 0, Offset: 1},
-		{Topic: "topic", Partition: 0, Offset: 2},
-		{Topic: "topic", Partition: 0, Offset: 3},
-		{Topic: "topic", Partition: 0, Offset: 4},
-		{Topic: "topic", Partition: 1, Offset: 1},
+		{Topic: testTopic, Partition: 0, Offset: 1},
+		{Topic: testTopic, Partition: 0, Offset: 2},
+		{Topic: testTopic, Partition: 0, Offset: 3},
+		{Topic: testTopic, Partition: 0, Offset: 4},
+		{Topic: testTopic, Partition: 1, Offset: 1},
 	}})
 	consumer := newTestConsumer(client, 2)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -183,7 +185,7 @@ func TestConsumerPausesOnlyPartitionWithFullQueue(t *testing.T) {
 }
 
 func TestConsumerForceStopCancelsActiveHandler(t *testing.T) {
-	client := newTestConsumerClient(fetchBatch{messages: []Message{{Topic: "topic", Partition: 0, Offset: 3}}})
+	client := newTestConsumerClient(fetchBatch{messages: []Message{{Topic: testTopic, Partition: 0, Offset: 3}}})
 	consumer := newTestConsumer(client, 1)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -218,7 +220,7 @@ func TestConsumerForceStopCancelsActiveHandler(t *testing.T) {
 }
 
 func TestConsumerCancellationInterruptsFetchBackoff(t *testing.T) {
-	client := newTestConsumerClient(fetchBatch{errors: []kgo.FetchError{{Topic: "topic", Partition: 0, Err: errors.New("temporary broker failure")}}})
+	client := newTestConsumerClient(fetchBatch{errors: []kgo.FetchError{{Topic: testTopic, Partition: 0, Err: errors.New("temporary broker failure")}}})
 	consumer := newTestConsumer(client, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -242,7 +244,7 @@ func TestConsumerCancellationInterruptsFetchBackoff(t *testing.T) {
 func newTestConsumer(reader consumerReader, parallelism int) *Consumer {
 	return &Consumer{
 		reader:         reader,
-		topic:          "topic",
+		topic:          testTopic,
 		limit:          parallelism,
 		requestTimeout: time.Second,
 		logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),

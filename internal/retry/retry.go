@@ -17,10 +17,12 @@ type Config struct {
 	Jitter      float64
 }
 
-type RetryableFunc func(error) bool
-type RetryAfterFunc func(error) (time.Duration, bool)
-type Operation func(context.Context) error
-type WaitFunc func(context.Context, time.Duration) error
+type (
+	RetryableFunc  func(error) bool
+	RetryAfterFunc func(error) (time.Duration, bool)
+	Operation      func(context.Context) error
+	WaitFunc       func(context.Context, time.Duration) error
+)
 
 type Retryer struct {
 	config   Config

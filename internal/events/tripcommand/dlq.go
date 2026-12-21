@@ -46,7 +46,7 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 		kafka.Header{Key: "dlq.reason", Value: []byte("processing_failed")},
 		kafka.Header{Key: "dlq.error", Value: []byte(cause.Error())},
 		kafka.Header{Key: "dlq.original_topic", Value: []byte(original.Topic)},
-		kafka.Header{Key: "dlq.original_partition", Value: []byte(strconv.Itoa(original.Partition))},
+		kafka.Header{Key: "dlq.original_partition", Value: []byte(strconv.FormatInt(int64(original.Partition), 10))},
 		kafka.Header{Key: "dlq.original_offset", Value: []byte(strconv.FormatInt(original.Offset, 10))},
 		kafka.Header{Key: "dlq.occurred_at", Value: []byte(time.Now().UTC().Format(time.RFC3339Nano))},
 	)
@@ -71,7 +71,7 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original kafka.Messag
 func messageLogFields(message kafka.Message) []slog.Attr {
 	return []slog.Attr{
 		slog.String("topic", message.Topic),
-		slog.Int("partition", message.Partition),
+		slog.Int64("partition", int64(message.Partition)),
 		slog.Int64("offset", message.Offset),
 	}
 }

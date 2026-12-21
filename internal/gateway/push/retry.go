@@ -80,7 +80,7 @@ func pushRetryAfter(err error) (time.Duration, bool) {
 
 func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	if seconds, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil {
-		if seconds < 0 || seconds > int64((1<<63-1)/int64(time.Second)) {
+		if seconds < 0 || seconds > (1<<63-1)/int64(time.Second) {
 			return 0, false
 		}
 		return time.Duration(seconds) * time.Second, true

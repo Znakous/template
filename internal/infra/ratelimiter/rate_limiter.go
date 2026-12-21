@@ -12,10 +12,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-type Clock interface {
-	Now() time.Time
-}
-
 type RateLimiter struct {
 	mu        sync.Mutex
 	rps       float64
@@ -24,31 +20,6 @@ type RateLimiter struct {
 	last      time.Time
 	now       func() time.Time
 	decisions metric.Int64Counter
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
-
-func chooseDelay(attempts, responseCode int) time.Duration {
-	if attempts < 0 {
-		attempts = 0
-	}
-	delay := 100 * time.Millisecond
-	for range attempts {
-		if delay >= 2*time.Second {
-			delay = 2 * time.Second
-			break
-		}
-		delay *= 2
-	}
-	if responseCode == http.StatusTooManyRequests && delay < time.Second {
-		delay = time.Second
-	}
-	if delay > 2*time.Second {
-		delay = 2 * time.Second
-	}
-	return delay
 }
 
 func New(rps float64, burst int) *RateLimiter {

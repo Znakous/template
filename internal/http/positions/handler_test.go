@@ -62,7 +62,7 @@ func TestCreateTripPosition(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
-	handler.CreateTripPosition(recorder, request, api.TripId(tripID))
+	handler.CreateTripPosition(recorder, request, tripID)
 
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusCreated, recorder.Body.String())
@@ -93,7 +93,7 @@ func TestCreateTripPositionRejectsInvalidCoordinates(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
-	handler.CreateTripPosition(recorder, request, api.TripId(uuid.New()))
+	handler.CreateTripPosition(recorder, request, uuid.New())
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
@@ -114,7 +114,7 @@ func TestCreateTripPositionReturnsTripErrors(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
-	handler.CreateTripPosition(recorder, request, api.TripId(uuid.New()))
+	handler.CreateTripPosition(recorder, request, uuid.New())
 
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusConflict)
@@ -138,7 +138,7 @@ func TestListTripPositions(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/trips/"+tripID.String()+"/positions", nil)
 
-	handler.ListTripPositions(recorder, request, api.TripId(tripID))
+	handler.ListTripPositions(recorder, request, tripID)
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -158,7 +158,7 @@ func TestListTripPositionsError(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/trips/"+uuid.NewString()+"/positions", nil)
 
-	handler.ListTripPositions(recorder, request, api.TripId(uuid.New()))
+	handler.ListTripPositions(recorder, request, uuid.New())
 
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)

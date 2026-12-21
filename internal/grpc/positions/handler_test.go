@@ -298,7 +298,9 @@ func TestWatchTripPositionsUnblocksSendWhenSubscriptionCloses(t *testing.T) {
 		t.Errorf("close client connection: %v", err)
 	}
 	server.Stop()
-	<-serverDone
+	if err := <-serverDone; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		t.Fatalf("gRPC server Serve() error = %v, want nil or %v", err, grpc.ErrServerStopped)
+	}
 	goleak.VerifyNone(t)
 }
 

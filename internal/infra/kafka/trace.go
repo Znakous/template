@@ -63,7 +63,7 @@ func startConsumeSpan(ctx context.Context, message Message) (context.Context, tr
 		trace.WithAttributes(
 			attribute.String("messaging.system", "kafka"),
 			attribute.String("messaging.destination.name", message.Topic),
-			attribute.Int("messaging.kafka.partition", message.Partition),
+			attribute.Int64("messaging.kafka.partition", int64(message.Partition)),
 			attribute.Int64("messaging.kafka.offset", message.Offset),
 		),
 	)

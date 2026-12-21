@@ -150,7 +150,9 @@ func TestWaitDoesNotConsumeTokenWhenContextIsCancelled(t *testing.T) {
 
 func TestWaitRequiresContext(t *testing.T) {
 	limiter := New(1, 1)
-	if err := limiter.Wait(nil); err == nil {
+	//nolint:staticcheck // This explicitly verifies the nil-context guard.
+	err := limiter.Wait(nil)
+	if err == nil {
 		t.Fatal("Wait(nil) error = nil, want missing-context error")
 	}
 }

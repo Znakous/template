@@ -25,7 +25,6 @@ func newUsecase(t *testing.T, ctrl *gomock.Controller) (
 	*finish.Usecase,
 	*MocktxManager,
 	*MocktripRepository,
-	*MockstatusHistoryRepository,
 	*Mockmetrics,
 ) {
 	t.Helper()
@@ -35,7 +34,7 @@ func newUsecase(t *testing.T, ctrl *gomock.Controller) (
 	metrics := NewMockmetrics(ctrl)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	uc := finish.New(tx, trips, history, time.Second, metrics, logger, nil, nil)
-	return uc, tx, trips, history, metrics
+	return uc, tx, trips, metrics
 }
 
 func TestFinish_Success(t *testing.T) {
@@ -115,7 +114,7 @@ func TestFinish_PublishFailureDoesNotFailCompletedTrip(t *testing.T) {
 func TestFinish_Completed(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	uc, tx, trips, _, metrics := newUsecase(t, ctrl)
+	uc, tx, trips, metrics := newUsecase(t, ctrl)
 
 	metrics.EXPECT().TripCompleted(gomock.Any()).Times(0)
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -132,7 +131,7 @@ func TestFinish_Completed(t *testing.T) {
 func TestFinish_NotFound(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	uc, tx, trips, _, _ := newUsecase(t, ctrl)
+	uc, tx, trips, _ := newUsecase(t, ctrl)
 
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },

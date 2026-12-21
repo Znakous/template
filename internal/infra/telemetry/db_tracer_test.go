@@ -13,6 +13,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
+const sqlOperationSelect = "SELECT"
+
 func TestDBQueryTracerRecordsMetricAndSpanAttributes(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	metricProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -38,7 +40,7 @@ func TestDBQueryTracerRecordsMetricAndSpanAttributes(t *testing.T) {
 	}
 	datapoint := findDBDurationDatapoint(t, collected)
 	for key, want := range map[string]string{
-		"db.operation.name":  "SELECT",
+		"db.operation.name":  sqlOperationSelect,
 		"db.collection.name": "trips",
 		"error.type":         "23505",
 	} {
@@ -49,7 +51,7 @@ func TestDBQueryTracerRecordsMetricAndSpanAttributes(t *testing.T) {
 
 	var querySpan sdktrace.ReadOnlySpan
 	for _, span := range spanRecorder.Ended() {
-		if span.Name() == "SELECT" {
+		if span.Name() == sqlOperationSelect {
 			querySpan = span
 			break
 		}
@@ -58,7 +60,7 @@ func TestDBQueryTracerRecordsMetricAndSpanAttributes(t *testing.T) {
 		t.Fatal("database query span was not recorded")
 	}
 	for key, want := range map[string]string{
-		"db.operation.name":  "SELECT",
+		"db.operation.name":  sqlOperationSelect,
 		"db.collection.name": "trips",
 		"error.type":         "23505",
 	} {

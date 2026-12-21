@@ -159,9 +159,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, fmt.Errorf("initialize Kafka producer: %w", err)
 	}
 	closers = append(closers, func() {
-		if err := kafkaProducer.Close(); err != nil {
-			logger.Error("close Kafka producer", "error", err)
-		}
+		kafkaProducer.Close()
 	})
 	retryingKafkaPublisher, err := kafka.NewRetryingPublisher(
 		kafkaProducer, retryer, cfg.BrokerRequestTimeout,
@@ -182,32 +180,11 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics, positionStreams)
 	positionUC.SetTripCacheInvalidator(tripCache)
 
-	var pushClient positions.PositionRequester
-	var closePushClient func()
-	switch cfg.PushTransport {
-	case "http":
-		client, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-		if err != nil {
-			return nil, fmt.Errorf("initialize HTTP push client: %w", err)
-		}
-		pushClient = client
-		closePushClient = client.Close
-		closers = append(closers, closePushClient)
-	case "grpc":
-		client, err := push.NewGRPCClient(cfg.PushGRPCAddr, cfg.PushRequestTimeout, logger, tel.GRPCClientDuration)
-		if err != nil {
-			return nil, fmt.Errorf("initialize gRPC push client: %w", err)
-		}
-		pushClient = client
-		closePushClient = func() {
-			if err := client.Close(); err != nil {
-				logger.Error("close gRPC push client", "error", err)
-			}
-		}
-		closers = append(closers, closePushClient)
-	default:
-		return nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
+	pushClient, closePushClient, err := newPushClient(cfg, logger, tel)
+	if err != nil {
+		return nil, err
 	}
+	closers = append(closers, closePushClient)
 	rateLimiter := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
 	limitedPushClient, err := positions.NewLimitedRequester(pushClient, rateLimiter)
 	if err != nil {
@@ -264,7 +241,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		if consumerErr != nil {
 			logger.Error("Kafka command consumer stopped", "error", consumerErr)
 		} else if consumerCtx.Err() == nil {
-			consumerErr = errors.New("Kafka command consumer stopped unexpectedly")
+			consumerErr = errors.New("kafka command consumer stopped unexpectedly")
 			logger.Error("Kafka command consumer stopped", "error", consumerErr)
 		}
 		close(consumerDone)
@@ -333,4 +310,31 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 	initialized = true
 	return container, nil
+}
+
+func newPushClient(
+	cfg config.Config,
+	logger *slog.Logger,
+	tel *telemetry.Telemetry,
+) (positions.PositionRequester, func(), error) {
+	switch cfg.PushTransport {
+	case "http":
+		client, err := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+		if err != nil {
+			return nil, nil, fmt.Errorf("initialize HTTP push client: %w", err)
+		}
+		return client, client.Close, nil
+	case "grpc":
+		client, err := push.NewGRPCClient(cfg.PushGRPCAddr, cfg.PushRequestTimeout, logger, tel.GRPCClientDuration)
+		if err != nil {
+			return nil, nil, fmt.Errorf("initialize gRPC push client: %w", err)
+		}
+		return client, func() {
+			if err := client.Close(); err != nil {
+				logger.Error("close gRPC push client", "error", err)
+			}
+		}, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
+	}
 }

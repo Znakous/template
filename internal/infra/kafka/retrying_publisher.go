@@ -28,13 +28,13 @@ func NewRetryingPublisher(
 	attemptTimeout time.Duration,
 ) (*RetryingPublisher, error) {
 	if publisher == nil {
-		return nil, fmt.Errorf("Kafka publisher is required")
+		return nil, fmt.Errorf("kafka publisher is required")
 	}
 	if retryer == nil {
 		return nil, fmt.Errorf("retry policy is required")
 	}
 	if attemptTimeout <= 0 {
-		return nil, fmt.Errorf("Kafka publish attempt timeout must be positive")
+		return nil, fmt.Errorf("kafka publish attempt timeout must be positive")
 	}
 	return &RetryingPublisher{
 		publisher: publisher,
@@ -45,7 +45,7 @@ func NewRetryingPublisher(
 
 func (p *RetryingPublisher) Publish(ctx context.Context, message Message) error {
 	if ctx == nil {
-		return fmt.Errorf("Kafka publish context is required")
+		return fmt.Errorf("kafka publish context is required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.budget)
 	defer cancel()
