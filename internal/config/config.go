@@ -44,6 +44,9 @@ type Config struct {
 	CacheTTL                time.Duration
 	CacheMaxEntries         int
 	CacheShards             int
+	WSWriteTimeout          time.Duration
+	WSPingInterval          time.Duration
+	WSClientBufferSize      int
 	BrokerBrokers           []string
 	TripEventsTopic         string
 	TripCommandsTopic       string
@@ -72,6 +75,7 @@ func Load() (Config, error) {
 		loadPositionConfig,
 		loadPushConfig,
 		loadCacheConfig,
+		loadWebSocketConfig,
 		loadBrokerConfig,
 		loadTelemetryConfig,
 	} {
@@ -225,6 +229,20 @@ func loadCacheConfig(cfg *Config) error {
 	}
 	if cfg.CacheMaxEntries < cfg.CacheShards {
 		return fmt.Errorf("CACHE_MAX_ENTRIES must be at least CACHE_SHARDS")
+	}
+	return nil
+}
+
+func loadWebSocketConfig(cfg *Config) error {
+	var err error
+	if cfg.WSWriteTimeout, err = requiredDuration("WS_WRITE_TIMEOUT"); err != nil {
+		return err
+	}
+	if cfg.WSPingInterval, err = requiredDuration("WS_PING_INTERVAL"); err != nil {
+		return err
+	}
+	if cfg.WSClientBufferSize, err = requiredPositiveInt("WS_CLIENT_BUFFER_SIZE"); err != nil {
+		return err
 	}
 	return nil
 }

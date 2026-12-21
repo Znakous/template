@@ -22,6 +22,12 @@ func (f tripCacheInvalidatorFunc) Invalidate(id uuid.UUID) {
 	f(id)
 }
 
+type tripEventNotifierFunc func(context.Context, trip.Trip) error
+
+func (f tripEventNotifierFunc) NotifyCreated(ctx context.Context, created trip.Trip) error {
+	return f(ctx, created)
+}
+
 func testUsecase(t *testing.T, ctrl *gomock.Controller) (
 	*create.Usecase,
 	*MocktxManager,
@@ -95,11 +101,17 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 	metrics := NewMockmetrics(ctrl)
 	processed := NewMockprocessedCommandsRepository(ctrl)
 	commandID := uuid.New()
+	input := validInput()
 	uc := create.New(tx, trips, history, idempotency, time.Second, metrics,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)), processed)
 	var invalidatedID uuid.UUID
 	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
 		invalidatedID = id
+	}))
+	notified := false
+	uc.SetTripEventNotifier(tripEventNotifierFunc(func(_ context.Context, created trip.Trip) error {
+		notified = created.DriverID == input.DriverID
+		return nil
 	}))
 	processed.EXPECT().Exists(gomock.Any(), commandID).Return(false, nil)
 	processed.EXPECT().Create(gomock.Any(), commandID, gomock.Any()).Return(true, nil)
@@ -113,7 +125,7 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 		metrics.EXPECT().TripCreated(gomock.Any()),
 	)
 
-	out, duplicate, err := uc.CreateFromCommand(context.Background(), validInput(), commandID)
+	out, duplicate, err := uc.CreateFromCommand(context.Background(), input, commandID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -122,6 +134,9 @@ func TestCreateFromCommand_CreatesTripAndInboxEntryInTransaction(t *testing.T) {
 	}
 	if invalidatedID != out.Trip.ID {
 		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, out.Trip.ID)
+	}
+	if !notified {
+		t.Fatal("trip.created event was not emitted for the created trip")
 	}
 }
 
@@ -133,6 +148,12 @@ func TestCreate_Success(t *testing.T) {
 	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
 		invalidatedID = id
 	}))
+	input := validInput()
+	notified := false
+	uc.SetTripEventNotifier(tripEventNotifierFunc(func(_ context.Context, created trip.Trip) error {
+		notified = created.DriverID == input.DriverID
+		return nil
+	}))
 
 	tx.EXPECT().Do(gomock.Any(), runInTx()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
@@ -141,7 +162,7 @@ func TestCreate_Success(t *testing.T) {
 	history.EXPECT().Add(gomock.Any(), gomock.Any(), nil, trip.StatusActive, nil).Return(nil)
 	metrics.EXPECT().TripCreated(gomock.Any())
 
-	out, err := uc.Create(context.Background(), validInput(), nil)
+	out, err := uc.Create(context.Background(), input, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -153,6 +174,9 @@ func TestCreate_Success(t *testing.T) {
 	}
 	if invalidatedID != out.Trip.ID {
 		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, out.Trip.ID)
+	}
+	if !notified {
+		t.Fatal("trip.created event was not emitted for the created trip")
 	}
 }
 

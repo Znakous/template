@@ -46,6 +46,7 @@ import (
 	finishu "github.com/Znakous/template/internal/usecase/trip/finish"
 	getu "github.com/Znakous/template/internal/usecase/trip/get"
 	"github.com/Znakous/template/internal/worker/positions"
+	"github.com/Znakous/template/internal/ws"
 )
 
 type Container struct {
@@ -55,7 +56,7 @@ type Container struct {
 	ShutdownTimeout time.Duration
 	close           func()
 	stopBackground  func(context.Context) error
-	stopStreams     func()
+	stopStreams     func(context.Context) error
 	backgroundDone  <-chan struct{}
 }
 
@@ -72,10 +73,11 @@ func (c *Container) StopBackground(ctx context.Context) error {
 	return c.stopBackground(ctx)
 }
 
-func (c *Container) StopStreams() {
+func (c *Container) StopStreams(ctx context.Context) error {
 	if c.stopStreams != nil {
-		c.stopStreams()
+		return c.stopStreams(ctx)
 	}
+	return nil
 }
 
 func (c *Container) BackgroundDone() <-chan struct{} {
@@ -108,6 +110,15 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	closers = append(closers, func() {
 		_ = shutdownTelemetry(context.Background())
 	})
+
+	driverUpdates, err := ws.New(ws.Config{
+		WriteTimeout:     cfg.WSWriteTimeout,
+		PingInterval:     cfg.WSPingInterval,
+		ClientBufferSize: cfg.WSClientBufferSize,
+	}, logger)
+	if err != nil {
+		return nil, fmt.Errorf("initialize WebSocket driver updates: %w", err)
+	}
 
 	databaseTracer, err := telemetry.NewDBQueryTracer()
 	if err != nil {
@@ -174,6 +185,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		completedEvents, positionStreams,
 	)
 	finishUC.SetTripCacheInvalidator(tripCache)
+	finishUC.SetTripEventNotifier(driverUpdates)
 	positionMetrics, err := positiontelemetry.NewPositionMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("initialize position metrics: %w", err)
@@ -232,6 +244,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		repoProcessedCommand.New(pool),
 	)
 	createUC.SetTripCacheInvalidator(tripCache)
+	createUC.SetTripEventNotifier(driverUpdates)
 	commandConsumer, err := kafka.NewConsumer(
 		cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.CommandConsumerWorkers,
 		cfg.BrokerRequestTimeout, logger,
@@ -274,7 +287,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	handler := httpx.NewRouter(
 		createHandler, getHandler, finishHandler, healthHandler, positionHandler,
-		logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests,
+		logger, tel.TracerProvider, tel.MeterProvider, tel.HTTPActiveRequests, driverUpdates,
 	)
 
 	createGRPCHandler := creategrpc.New(createUC)
@@ -320,8 +333,9 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			}
 			return nil
 		},
-		stopStreams: func() {
+		stopStreams: func(stopCtx context.Context) error {
 			positionStreams.Close()
+			return driverUpdates.Shutdown(stopCtx)
 		},
 	}
 	initialized = true

@@ -21,6 +21,12 @@ func (f tripCacheInvalidatorFunc) Invalidate(id uuid.UUID) {
 	f(id)
 }
 
+type tripEventNotifierFunc func(context.Context, trip.Trip) error
+
+func (f tripEventNotifierFunc) NotifyCompleted(ctx context.Context, completed trip.Trip) error {
+	return f(ctx, completed)
+}
+
 func newUsecase(t *testing.T, ctrl *gomock.Controller) (
 	*finish.Usecase,
 	*MocktxManager,
@@ -53,12 +59,16 @@ func TestFinish_Success(t *testing.T) {
 	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
 		invalidatedID = id
 	}))
-
 	finished := trip.Trip{
 		ID:        uuid.New(),
 		Status:    trip.StatusActive,
 		StartedAt: time.Now().UTC(),
 	}
+	notified := false
+	uc.SetTripEventNotifier(tripEventNotifierFunc(func(_ context.Context, completed trip.Trip) error {
+		notified = completed.ID == finished.ID
+		return nil
+	}))
 
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
@@ -77,6 +87,9 @@ func TestFinish_Success(t *testing.T) {
 	}
 	if invalidatedID != finished.ID {
 		t.Fatalf("invalidated trip ID = %s, want %s", invalidatedID, finished.ID)
+	}
+	if !notified {
+		t.Fatal("trip.completed event was not emitted for the completed trip")
 	}
 }
 

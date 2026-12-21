@@ -243,3 +243,77 @@ func (mr *MocktripFinishedNotifierMockRecorder) Finish(tripID any) *gomock.Call 
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Finish", reflect.TypeOf((*MocktripFinishedNotifier)(nil).Finish), tripID)
 }
+
+// MocktripCacheInvalidator is a mock of tripCacheInvalidator interface.
+type MocktripCacheInvalidator struct {
+	ctrl     *gomock.Controller
+	recorder *MocktripCacheInvalidatorMockRecorder
+	isgomock struct{}
+}
+
+// MocktripCacheInvalidatorMockRecorder is the mock recorder for MocktripCacheInvalidator.
+type MocktripCacheInvalidatorMockRecorder struct {
+	mock *MocktripCacheInvalidator
+}
+
+// NewMocktripCacheInvalidator creates a new mock instance.
+func NewMocktripCacheInvalidator(ctrl *gomock.Controller) *MocktripCacheInvalidator {
+	mock := &MocktripCacheInvalidator{ctrl: ctrl}
+	mock.recorder = &MocktripCacheInvalidatorMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MocktripCacheInvalidator) EXPECT() *MocktripCacheInvalidatorMockRecorder {
+	return m.recorder
+}
+
+// Invalidate mocks base method.
+func (m *MocktripCacheInvalidator) Invalidate(tripID uuid.UUID) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Invalidate", tripID)
+}
+
+// Invalidate indicates an expected call of Invalidate.
+func (mr *MocktripCacheInvalidatorMockRecorder) Invalidate(tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Invalidate", reflect.TypeOf((*MocktripCacheInvalidator)(nil).Invalidate), tripID)
+}
+
+// MocktripEventNotifier is a mock of tripEventNotifier interface.
+type MocktripEventNotifier struct {
+	ctrl     *gomock.Controller
+	recorder *MocktripEventNotifierMockRecorder
+	isgomock struct{}
+}
+
+// MocktripEventNotifierMockRecorder is the mock recorder for MocktripEventNotifier.
+type MocktripEventNotifierMockRecorder struct {
+	mock *MocktripEventNotifier
+}
+
+// NewMocktripEventNotifier creates a new mock instance.
+func NewMocktripEventNotifier(ctrl *gomock.Controller) *MocktripEventNotifier {
+	mock := &MocktripEventNotifier{ctrl: ctrl}
+	mock.recorder = &MocktripEventNotifierMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MocktripEventNotifier) EXPECT() *MocktripEventNotifierMockRecorder {
+	return m.recorder
+}
+
+// NotifyCompleted mocks base method.
+func (m *MocktripEventNotifier) NotifyCompleted(arg0 context.Context, arg1 trip.Trip) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "NotifyCompleted", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// NotifyCompleted indicates an expected call of NotifyCompleted.
+func (mr *MocktripEventNotifierMockRecorder) NotifyCompleted(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NotifyCompleted", reflect.TypeOf((*MocktripEventNotifier)(nil).NotifyCompleted), arg0, arg1)
+}

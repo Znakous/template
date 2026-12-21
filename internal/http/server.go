@@ -17,6 +17,7 @@ import (
 	"github.com/Znakous/template/internal/http/trip/create"
 	"github.com/Znakous/template/internal/http/trip/finish"
 	"github.com/Znakous/template/internal/http/trip/get"
+	"github.com/Znakous/template/internal/ws"
 )
 
 type Server struct {
@@ -25,6 +26,7 @@ type Server struct {
 	finish    *finish.Handler
 	health    *health.Handler
 	positions *positionhttp.Handler
+	updates   *ws.Hub
 }
 
 func NewRouter(
@@ -37,14 +39,16 @@ func NewRouter(
 	tracerProvider *sdktrace.TracerProvider,
 	meterProvider *sdkmetric.MeterProvider,
 	activeRequests metric.Int64UpDownCounter,
+	updates *ws.Hub,
 ) http.Handler {
-	s := &Server{create: create, get: get, finish: finish, health: health, positions: positions}
+	s := &Server{create: create, get: get, finish: finish, health: health, positions: positions, updates: updates}
 	router := chi.NewRouter()
 	router.Use(
 		middleware.Recover(logger),
 		middleware.OTelHTTP(router, tracerProvider, meterProvider, activeRequests),
 		middleware.Logging(logger),
 	)
+	router.Get("/ws/v1/drivers/{driverId}", updates.ServeHTTP)
 	return api.HandlerWithOptions(s, api.ChiServerOptions{
 		BaseRouter:       router,
 		ErrorHandlerFunc: s.handleRequestError,

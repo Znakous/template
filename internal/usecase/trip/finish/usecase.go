@@ -21,6 +21,7 @@ type Usecase struct {
 	eventPublisher completionEventPublisher
 	streams        tripFinishedNotifier
 	cache          tripCacheInvalidator
+	events         tripEventNotifier
 }
 
 func New(
@@ -49,6 +50,10 @@ func (u *Usecase) SetTripCacheInvalidator(cache tripCacheInvalidator) {
 	u.cache = cache
 }
 
+func (u *Usecase) SetTripEventNotifier(events tripEventNotifier) {
+	u.events = events
+}
+
 func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, u.queryTimeout)
 	defer cancel()
@@ -72,6 +77,11 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 	}
 	if u.cache != nil {
 		u.cache.Invalidate(result.ID)
+	}
+	if u.events != nil {
+		if err := u.events.NotifyCompleted(ctx, result); err != nil {
+			u.logger.Warn("publish trip.completed WebSocket event failed", "trip_id", result.ID.String(), "error", err)
+		}
 	}
 	u.metrics.TripCompleted(ctx)
 	u.logger.Info("trip completed", "trip_id", result.ID.String())

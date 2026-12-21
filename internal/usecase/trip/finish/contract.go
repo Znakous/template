@@ -38,4 +38,8 @@ type (
 	tripCacheInvalidator interface {
 		Invalidate(tripID uuid.UUID)
 	}
+
+	tripEventNotifier interface {
+		NotifyCompleted(context.Context, trip.Trip) error
+	}
 )

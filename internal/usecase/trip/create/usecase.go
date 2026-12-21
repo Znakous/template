@@ -27,6 +27,7 @@ type Usecase struct {
 	logger            *slog.Logger
 	processedCommands processedCommandsRepository
 	cache             tripCacheInvalidator
+	events            tripEventNotifier
 }
 
 func New(
@@ -56,6 +57,10 @@ func New(
 
 func (u *Usecase) SetTripCacheInvalidator(cache tripCacheInvalidator) {
 	u.cache = cache
+}
+
+func (u *Usecase) SetTripEventNotifier(events tripEventNotifier) {
+	u.events = events
 }
 
 func (u *Usecase) CreateFromCommand(ctx context.Context, in Input, commandID uuid.UUID) (Output, bool, error) {
@@ -107,6 +112,11 @@ func (u *Usecase) CreateFromCommand(ctx context.Context, in Input, commandID uui
 	if u.cache != nil {
 		u.cache.Invalidate(t.ID)
 	}
+	if u.events != nil {
+		if err := u.events.NotifyCreated(ctx, *t); err != nil {
+			u.logger.Warn("publish trip.created WebSocket event failed", "trip_id", t.ID.String(), "error", err)
+		}
+	}
 	u.metrics.TripCreated(ctx)
 	u.logger.Info("trip created from command", "trip_id", t.ID.String(), "command_id", commandID.String())
 	return Output{Trip: *t, Created: true}, false, nil
@@ -141,6 +151,11 @@ func (u *Usecase) Create(ctx context.Context, in Input, idempotencyKey *uuid.UUI
 		if err == nil {
 			if u.cache != nil {
 				u.cache.Invalidate(created.ID)
+			}
+			if u.events != nil {
+				if err := u.events.NotifyCreated(ctx, created); err != nil {
+					u.logger.Warn("publish trip.created WebSocket event failed", "trip_id", created.ID.String(), "error", err)
+				}
 			}
 			u.metrics.TripCreated(ctx)
 			u.logger.Info("trip created", "trip_id", created.ID.String())

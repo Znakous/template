@@ -151,6 +151,36 @@ Push состояние изменится на half-open при следующ�
 завершении приложения. Метрики: tripgo.cache.requests{result} (hit/miss),
 tripgo.cache.size, tripgo.cache.evictions{reason} (ttl/size).
 
+## Вариант C — WebSocket для водителя (допом сделал)
+
+Клиент подключается к GET /ws/v1/drivers/{driverId} с UUID водителя. Сервер
+рассылает только соединениям этого водителя текстовые JSON-сообщения по
+контракту курса:
+
+```json
+{"type":"trip.created","trip_id":"<uuid>","occurred_at":"<RFC3339Nano UTC>"}
+{"type":"trip.completed","trip_id":"<uuid>","occurred_at":"<RFC3339Nano UTC>"}
+```
+
+trip.created отправляется после успешного commit как для обычного создания
+поездки, так и для команды из Kafka, повторная обработка уже созданной поездки
+событие повторно не публикует. trip.completed отправляется после commit
+завершения. Отключённый клиент пропускает события, которые были
+отправлены во время его отсутствия - логичное поведение для сокета как мне показалось, 
+это всё-таки не очередь с гарантией
+
+У каждого соединения своя ограниченная очередь WS_CLIENT_BUFFER_SIZE. Если
+клиент не успевает читать и очередь заполнена, его соединение закрывается, а
+рассылка остальным не блокируется. Сервер отправляет ping с интервалом 
+WS_PING_INTERVAL, запись событий и ping ограничена WS_WRITE_TIMEOUT.
+Проверка Origin по умолчанию разрешает same-origin соединения. При shutdown
+сервер закрывает активные соединения close-фреймом "going away".
+
+Метрики: tripgo.ws.connections,
+tripgo.ws.messages.sent{result="ok"|"dropped"} и
+tripgo.ws.slow_clients. Настройки таймаутов и размера очереди задаются через
+WS_WRITE_TIMEOUT, WS_PING_INTERVAL и WS_CLIENT_BUFFER_SIZE в окружении.
+
 ## gRPC API
 
 Сервис реализует контракт `tripgo.trip.v1.TripService` из
