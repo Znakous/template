@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
-
 	api "github.com/Znakous/template/internal/generated"
 	"github.com/Znakous/template/internal/http/domainerror"
 	"github.com/Znakous/template/internal/http/respond"
@@ -42,7 +40,7 @@ func (h *Handler) CreateTripPosition(w http.ResponseWriter, r *http.Request, tri
 	}
 
 	position, err := h.positions.Save(r.Context(), model.TripPosition{
-		TripID:     uuid.UUID(tripID),
+		TripID:     tripID,
 		Latitude:   data.Coordinates.Latitude,
 		Longitude:  data.Coordinates.Longitude,
 		RecordedAt: data.RecordedAt,
@@ -58,7 +56,7 @@ func (h *Handler) CreateTripPosition(w http.ResponseWriter, r *http.Request, tri
 }
 
 func (h *Handler) ListTripPositions(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
-	positions, err := h.positions.List(r.Context(), uuid.UUID(tripID))
+	positions, err := h.positions.List(r.Context(), tripID)
 	if err != nil {
 		domainerror.Write(w, r, h.logger, err)
 		return
@@ -126,7 +124,7 @@ func validCoordinates(coordinates api.Coordinates) bool {
 func positionResponse(position model.TripPosition) api.TripPosition {
 	return api.TripPosition{
 		Id:     position.ID,
-		TripId: api.TripId(position.TripID),
+		TripId: position.TripID,
 		Coordinates: api.Coordinates{
 			Latitude:  position.Latitude,
 			Longitude: position.Longitude,

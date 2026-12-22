@@ -78,8 +78,10 @@ func TestCreateTripInputConversion(t *testing.T) {
 		t.Fatalf("unexpected create input: %+v", input)
 	}
 
-	position := model.TripPosition{ID: 7, TripID: uuid.New(), Latitude: 55, Longitude: 37,
-		RecordedAt: time.Unix(100, 0).UTC()}
+	position := model.TripPosition{
+		ID: 7, TripID: uuid.New(), Latitude: 55, Longitude: 37,
+		RecordedAt: time.Unix(100, 0).UTC(),
+	}
 	protoPosition := Position(position)
 	if protoPosition.GetTripId() != position.TripID.String() ||
 		protoPosition.GetRecordedAt().AsTime() != position.RecordedAt {

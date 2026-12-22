@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/Znakous/template/internal/domain/trip"
 	"github.com/Znakous/template/internal/infra/postgres/transaction"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
+	repoOutbox "github.com/Znakous/template/internal/repository/outbox"
 	repoHistory "github.com/Znakous/template/internal/repository/status_history"
 	repoTrip "github.com/Znakous/template/internal/repository/trip"
 )
@@ -61,8 +63,184 @@ func cleanup(t *testing.T, pool *pgxpool.Pool, tripIDs ...uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	for _, id := range tripIDs {
+		_, _ = pool.Exec(ctx, `DELETE FROM outbox_events WHERE aggregate_id = $1`, id)
 		_, _ = pool.Exec(ctx, `DELETE FROM trip_status_history WHERE trip_id = $1`, id)
 		_, _ = pool.Exec(ctx, `DELETE FROM trips WHERE id = $1`, id)
+	}
+}
+
+func TestOutboxTripCompletionTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := startPostgres(t, ctx)
+	trips := repoTrip.New(pool)
+	history := repoHistory.New(pool)
+	outboxRepo, err := repoOutbox.New(pool, time.Second, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := transaction.New(pool, 3*time.Second)
+	tr := newTrip(uuid.New())
+	t.Cleanup(func() { cleanup(t, pool, tr.ID) })
+	if err := trips.Create(context.Background(), tr); err != nil {
+		t.Fatalf("create trip: %v", err)
+	}
+
+	rollbackErr := errors.New("force rollback after outbox insert")
+	err = manager.Do(context.Background(), func(txCtx context.Context) error {
+		finished, finishErr := trips.Finish(txCtx, tr.ID, time.Now().UTC())
+		if finishErr != nil {
+			return finishErr
+		}
+		from := trip.StatusActive
+		if historyErr := history.Add(txCtx, tr.ID, &from, trip.StatusCompleted, nil); historyErr != nil {
+			return historyErr
+		}
+		if storeErr := outboxRepo.StoreTripCompleted(txCtx, finished); storeErr != nil {
+			return storeErr
+		}
+		return rollbackErr
+	})
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("expected forced rollback, got %v", err)
+	}
+	var status string
+	if err := pool.QueryRow(context.Background(), `SELECT status FROM trips WHERE id = $1`, tr.ID).Scan(&status); err != nil {
+		t.Fatalf("query trip after rollback: %v", err)
+	}
+	if status != string(trip.StatusActive) {
+		t.Fatalf("expected trip update to roll back, got status %q", status)
+	}
+	var count int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM outbox_events WHERE aggregate_id = $1`, tr.ID).Scan(&count); err != nil {
+		t.Fatalf("count outbox events after rollback: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected outbox insert to roll back, got %d events", count)
+	}
+
+	err = manager.Do(context.Background(), func(txCtx context.Context) error {
+		finished, finishErr := trips.Finish(txCtx, tr.ID, time.Now().UTC())
+		if finishErr != nil {
+			return finishErr
+		}
+		from := trip.StatusActive
+		if historyErr := history.Add(txCtx, tr.ID, &from, trip.StatusCompleted, nil); historyErr != nil {
+			return historyErr
+		}
+		return outboxRepo.StoreTripCompleted(txCtx, finished)
+	})
+	if err != nil {
+		t.Fatalf("finish trip with outbox event: %v", err)
+	}
+	var payload []byte
+	var eventID uuid.UUID
+	if err := pool.QueryRow(context.Background(), `
+		SELECT id, payload FROM outbox_events WHERE aggregate_id = $1
+	`, tr.ID).Scan(&eventID, &payload); err != nil {
+		t.Fatalf("query committed outbox event: %v", err)
+	}
+	var event struct {
+		EventID uuid.UUID `json:"event_id"`
+	}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		t.Fatalf("unmarshal outbox payload: %v", err)
+	}
+	if event.EventID != eventID {
+		t.Fatalf("event ID mismatch: row=%s payload=%s", eventID, event.EventID)
+	}
+}
+
+func TestOutboxProcessUsesSkipLockedAndRetrySchedule(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := startPostgres(t, ctx)
+	repository, err := repoOutbox.New(pool, time.Second, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := newTrip(uuid.New())
+	finishedAt := time.Now().UTC()
+	tr.Status = trip.StatusCompleted
+	tr.FinishedAt = &finishedAt
+	t.Cleanup(func() { cleanup(t, pool, tr.ID) })
+	if err := repository.StoreTripCompleted(context.Background(), tr); err != nil {
+		t.Fatalf("store outbox event: %v", err)
+	}
+
+	entered := make(chan repoOutbox.Event, 1)
+	release := make(chan struct{})
+	firstResult := make(chan error, 1)
+	go func() {
+		processed, processErr := repository.ProcessBatch(context.Background(), 1, func(_ context.Context, event repoOutbox.Event) (time.Duration, error) {
+			entered <- event
+			<-release
+			return 0, nil
+		})
+		if processErr == nil && processed != 1 {
+			processErr = errors.New("first worker did not process locked event")
+		}
+		firstResult <- processErr
+	}()
+
+	var event repoOutbox.Event
+	select {
+	case event = <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("first worker did not lock outbox event")
+	}
+	secondProcessed, err := repository.ProcessBatch(context.Background(), 1, func(context.Context, repoOutbox.Event) (time.Duration, error) {
+		return 0, errors.New("second worker must skip the locked event")
+	})
+	if err != nil {
+		close(release)
+		t.Fatalf("second worker process batch: %v", err)
+	}
+	if secondProcessed != 0 {
+		close(release)
+		t.Fatalf("expected second worker to skip locked event, processed %d", secondProcessed)
+	}
+	close(release)
+	if err := <-firstResult; err != nil {
+		t.Fatalf("first worker process batch: %v", err)
+	}
+	var publishedAt *time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT published_at FROM outbox_events WHERE id = $1`, event.ID).Scan(&publishedAt); err != nil {
+		t.Fatalf("query publish state: %v", err)
+	}
+	if publishedAt == nil {
+		t.Fatal("expected event to be marked published")
+	}
+
+	retryTrip := newTrip(uuid.New())
+	retryTrip.Status = trip.StatusCompleted
+	retryTrip.FinishedAt = &finishedAt
+	t.Cleanup(func() { cleanup(t, pool, retryTrip.ID) })
+	if err := repository.StoreTripCompleted(context.Background(), retryTrip); err != nil {
+		t.Fatalf("store retry event: %v", err)
+	}
+	processed, err := repository.ProcessBatch(context.Background(), 1, func(context.Context, repoOutbox.Event) (time.Duration, error) {
+		return time.Hour, errors.New("temporary publish failure")
+	})
+	if err != nil || processed != 1 {
+		t.Fatalf("record failed publish attempt: processed=%d err=%v", processed, err)
+	}
+	var attempts int
+	var lastError string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT attempts, last_error FROM outbox_events WHERE aggregate_id = $1
+	`, retryTrip.ID).Scan(&attempts, &lastError); err != nil {
+		t.Fatalf("query retry state: %v", err)
+	}
+	if attempts != 1 || lastError != "temporary publish failure" {
+		t.Fatalf("unexpected retry state: attempts=%d last_error=%q", attempts, lastError)
+	}
+	processed, err = repository.ProcessBatch(context.Background(), 1, func(context.Context, repoOutbox.Event) (time.Duration, error) {
+		return 0, nil
+	})
+	if err != nil || processed != 0 {
+		t.Fatalf("event was selected before retry time: processed=%d err=%v", processed, err)
 	}
 }
 

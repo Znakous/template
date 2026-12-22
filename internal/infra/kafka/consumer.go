@@ -19,8 +19,10 @@ const (
 	maxPartitionBytes   = 10 << 20
 )
 
-type Handler func(context.Context, Message) error
-type FailureHandler func(context.Context, Message, error) error
+type (
+	Handler        func(context.Context, Message) error
+	FailureHandler func(context.Context, Message, error) error
+)
 
 type fetchBatch struct {
 	messages []Message
@@ -74,7 +76,7 @@ func (c *franzConsumerReader) ResumeFetchPartition(topic string, partition int32
 
 func (c *franzConsumerReader) CommitRecord(ctx context.Context, message Message) error {
 	if message.record == nil {
-		return errors.New("Kafka message has no franz-go record to commit")
+		return errors.New("kafka message has no franz-go record to commit")
 	}
 	return c.client.CommitRecords(ctx, message.record)
 }
@@ -133,9 +135,9 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 
 	var (
 		mu             sync.Mutex
-		queues         = make(map[int]*partitionQueue)
-		pending        = make(map[int][]Message)
-		paused         = make(map[int]struct{})
+		queues         = make(map[int32]*partitionQueue)
+		pending        = make(map[int32][]Message)
+		paused         = make(map[int32]struct{})
 		workers        sync.WaitGroup
 		runErr         error
 		errOnce        sync.Once
@@ -156,7 +158,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 
 	go c.poll(runCtx, fetches, fetcherDone)
 
-	partitionQueue := func(partition int) *partitionQueue {
+	partitionQueue := func(partition int32) *partitionQueue {
 		queue := queues[partition]
 		if queue == nil {
 			queue = newPartitionQueue(c.limit)
@@ -167,11 +169,11 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 		}
 		return queue
 	}
-	pausePartition := func(partition int) {
+	pausePartition := func(partition int32) {
 		if _, ok := paused[partition]; ok {
 			return
 		}
-		c.reader.PauseFetchPartition(c.topic, int32(partition))
+		c.reader.PauseFetchPartition(c.topic, partition)
 		paused[partition] = struct{}{}
 	}
 	flushPending := func() {
@@ -184,7 +186,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, onFailure FailureHan
 			if index == len(messages) {
 				delete(pending, partition)
 				if _, ok := paused[partition]; ok {
-					c.reader.ResumeFetchPartition(c.topic, int32(partition))
+					c.reader.ResumeFetchPartition(c.topic, partition)
 					delete(paused, partition)
 				}
 			} else {
@@ -447,7 +449,7 @@ func messageFromRecord(record *kgo.Record) Message {
 	}
 	return Message{
 		Topic:     record.Topic,
-		Partition: int(record.Partition),
+		Partition: record.Partition,
 		Offset:    record.Offset,
 		Key:       record.Key,
 		Value:     record.Value,

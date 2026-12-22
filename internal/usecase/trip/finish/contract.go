@@ -27,11 +27,19 @@ type (
 		TripCompleted(ctx context.Context)
 	}
 
-	completionEventPublisher interface {
-		PublishCompleted(ctx context.Context, t trip.Trip) error
+	completionEventStore interface {
+		StoreTripCompleted(ctx context.Context, t trip.Trip) error
 	}
 
 	tripFinishedNotifier interface {
 		Finish(tripID uuid.UUID)
+	}
+
+	tripCacheInvalidator interface {
+		Invalidate(tripID uuid.UUID)
+	}
+
+	tripEventNotifier interface {
+		NotifyCompleted(context.Context, trip.Trip) error
 	}
 )

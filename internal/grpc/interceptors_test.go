@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/health/grpc_health_v1"
-	"google.golang.org/grpc/reflection/grpc_reflection_v1"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
@@ -172,23 +172,23 @@ func TestRPCServerRegistersHealthAndReflection(t *testing.T) {
 	}
 	defer conn.Close()
 
-	healthResponse, err := grpc_health_v1.NewHealthClient(conn).Check(ctx, &grpc_health_v1.HealthCheckRequest{
+	healthResponse, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{
 		Service: tripv1.TripService_ServiceDesc.ServiceName,
 	})
 	if err != nil {
 		t.Fatalf("gRPC health check: %v", err)
 	}
-	if healthResponse.GetStatus() != grpc_health_v1.HealthCheckResponse_SERVING {
+	if healthResponse.GetStatus() != healthpb.HealthCheckResponse_SERVING {
 		t.Fatalf("health status = %s, want SERVING", healthResponse.GetStatus())
 	}
 
-	reflectionClient := grpc_reflection_v1.NewServerReflectionClient(conn)
+	reflectionClient := reflectionpb.NewServerReflectionClient(conn)
 	reflectionStream, err := reflectionClient.ServerReflectionInfo(ctx)
 	if err != nil {
 		t.Fatalf("open reflection stream: %v", err)
 	}
-	if err := reflectionStream.Send(&grpc_reflection_v1.ServerReflectionRequest{
-		MessageRequest: &grpc_reflection_v1.ServerReflectionRequest_ListServices{ListServices: ""},
+	if err := reflectionStream.Send(&reflectionpb.ServerReflectionRequest{
+		MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{ListServices: ""},
 	}); err != nil {
 		t.Fatalf("request reflected services: %v", err)
 	}
@@ -244,7 +244,7 @@ func histogramHasAttributes(data metricdata.ResourceMetrics, name, method, code 
 	return false
 }
 
-func containsService(services []*grpc_reflection_v1.ServiceResponse, name string) bool {
+func containsService(services []*reflectionpb.ServiceResponse, name string) bool {
 	for _, service := range services {
 		if service.GetName() == name {
 			return true

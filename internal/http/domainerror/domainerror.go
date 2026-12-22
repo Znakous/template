@@ -31,8 +31,7 @@ func Problem(err error) (status int, body api.Problem) {
 
 func Write(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	status, body := Problem(err)
-	instance := r.URL.Path
-	body.Instance = &instance
+	body.Instance = requestInstance(r)
 	if status >= http.StatusInternalServerError {
 		logger.Error("request failed", "error", err)
 	}
@@ -42,17 +41,30 @@ func Write(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err erro
 func WriteBadRequest(w http.ResponseWriter, r *http.Request, detail string) {
 	var status int32 = http.StatusBadRequest
 	body := problem(status, "Invalid request", "invalid_request", detail)
-	instance := r.URL.Path
-	body.Instance = &instance
+	body.Instance = requestInstance(r)
 	respond.Problem(w, int(status), body)
+}
+
+func WriteServiceUnavailable(w http.ResponseWriter, r *http.Request) {
+	const status = http.StatusServiceUnavailable
+	body := problem(status, "Service Unavailable", "service_unavailable", "Service is temporarily unavailable")
+	body.Instance = requestInstance(r)
+	respond.Problem(w, status, body)
 }
 
 func WriteInternal(w http.ResponseWriter, r *http.Request) {
 	var status int32 = http.StatusInternalServerError
 	body := problem(status, "Internal Server Error", "internal_error", "Internal server error")
-	instance := r.URL.Path
-	body.Instance = &instance
+	body.Instance = requestInstance(r)
 	respond.Problem(w, int(status), body)
+}
+
+func requestInstance(r *http.Request) *string {
+	if r == nil || r.URL == nil {
+		return nil
+	}
+	instance := r.URL.Path
+	return &instance
 }
 
 func problem(status int32, title, code, detail string) api.Problem {

@@ -185,11 +185,26 @@ func (h *traceHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error {
+	traceID, spanID := "", ""
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
-		r.AddAttrs(
-			slog.String("trace_id", sc.TraceID().String()),
-			slog.String("span_id", sc.SpanID().String()),
-		)
+		traceID = sc.TraceID().String()
+		spanID = sc.SpanID().String()
+	}
+	hasTraceID, hasSpanID := false, false
+	r.Attrs(func(attr slog.Attr) bool {
+		switch attr.Key {
+		case "trace_id":
+			hasTraceID = true
+		case "span_id":
+			hasSpanID = true
+		}
+		return !hasTraceID || !hasSpanID
+	})
+	if !hasTraceID {
+		r.AddAttrs(slog.String("trace_id", traceID))
+	}
+	if !hasSpanID {
+		r.AddAttrs(slog.String("span_id", spanID))
 	}
 	return h.inner.Handle(ctx, r)
 }

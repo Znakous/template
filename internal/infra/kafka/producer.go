@@ -19,7 +19,7 @@ type Header struct {
 
 type Message struct {
 	Topic     string
-	Partition int
+	Partition int32
 	Offset    int64
 	Key       []byte
 	Value     []byte
@@ -96,7 +96,6 @@ func (p *Producer) Publish(ctx context.Context, message Message) error {
 	return nil
 }
 
-func (p *Producer) Close() error {
+func (p *Producer) Close() {
 	p.client.Close()
-	return nil
 }

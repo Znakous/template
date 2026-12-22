@@ -70,6 +70,14 @@ type metricsStub struct {
 	saved int
 }
 
+type cacheInvalidatorStub struct {
+	invalidatedID uuid.UUID
+}
+
+func (s *cacheInvalidatorStub) Invalidate(id uuid.UUID) {
+	s.invalidatedID = id
+}
+
 func (s *metricsStub) PositionSaved(context.Context) {
 	s.saved++
 }
@@ -79,7 +87,9 @@ func TestSavePositionUsesTransactionAndRecordsMetric(t *testing.T) {
 	tx := &txManagerStub{}
 	repository := &repositoryStub{}
 	metrics := &metricsStub{}
+	cache := &cacheInvalidatorStub{}
 	usecase := New(tx, repository, tripRepositoryStub{}, time.Second, metrics)
+	usecase.SetTripCacheInvalidator(cache)
 	position := model.TripPosition{TripID: uuid.New(), RecordedAt: time.Now().UTC()}
 
 	saved, err := usecase.Save(ctx, position)
@@ -91,6 +101,9 @@ func TestSavePositionUsesTransactionAndRecordsMetric(t *testing.T) {
 	}
 	if saved.ID != 1 || metrics.saved != 1 {
 		t.Fatalf("saved position id/metric calls = %d/%d, want 1/1", saved.ID, metrics.saved)
+	}
+	if cache.invalidatedID != position.TripID {
+		t.Fatalf("invalidated trip ID = %s, want %s", cache.invalidatedID, position.TripID)
 	}
 }
 

@@ -69,7 +69,7 @@ func (c *GRPCClient) RequestPosition(ctx context.Context, driverID, tripID uuid.
 
 	started := time.Now()
 	_, err := c.client.SendPush(ctx, &pushv1.SendPushRequest{
-		RequestId:   uuid.NewString(),
+		RequestId:   requestID(ctx),
 		RecipientId: driverID.String(),
 		Kind:        pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
 		Data:        map[string]string{"trip_id": tripID.String()},

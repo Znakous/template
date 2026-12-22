@@ -18,6 +18,10 @@ type PositionRequester interface {
 	RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error
 }
 
+type Limiter interface {
+	Wait(ctx context.Context) error
+}
+
 type Metrics interface {
 	StaleCheck(ctx context.Context, result string)
 	QueueSize(ctx context.Context, size int)

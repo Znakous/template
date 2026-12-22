@@ -17,6 +17,7 @@ type Usecase struct {
 	queryTimeout time.Duration
 	metrics      metrics
 	publisher    positionPublisher
+	cache        tripCacheInvalidator
 }
 
 func New(
@@ -40,6 +41,10 @@ func New(
 	return usecase
 }
 
+func (u *Usecase) SetTripCacheInvalidator(cache tripCacheInvalidator) {
+	u.cache = cache
+}
+
 func (u *Usecase) Save(ctx context.Context, position model.TripPosition) (model.TripPosition, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, u.queryTimeout)
 	defer cancel()
@@ -55,6 +60,9 @@ func (u *Usecase) Save(ctx context.Context, position model.TripPosition) (model.
 	})
 	if err != nil {
 		return model.TripPosition{}, fmt.Errorf("save trip position transaction: %w", err)
+	}
+	if u.cache != nil {
+		u.cache.Invalidate(saved.TripID)
 	}
 	u.metrics.PositionSaved(ctx)
 	if u.publisher != nil {

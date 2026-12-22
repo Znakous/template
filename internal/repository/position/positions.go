@@ -25,6 +25,7 @@ func New(database transaction.Executor) *Positions {
 	return &Positions{database: database}
 }
 
+//nolint:unparam // The persisted position with its generated ID is returned through the repository contract.
 func (r *Positions) Save(ctx context.Context, position model.TripPosition) (model.TripPosition, error) {
 	executor := transaction.ExecutorFromContext(ctx, r.database)
 

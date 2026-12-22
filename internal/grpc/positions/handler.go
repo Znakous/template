@@ -17,6 +17,8 @@ import (
 	positionscontract "github.com/Znakous/template/internal/transport/positions"
 )
 
+const validTimestampMessage = "must be a valid timestamp"
+
 type Handler struct {
 	positions positionscontract.Usecase
 	canceller positionscontract.Canceller
@@ -65,7 +67,7 @@ func validateAddPositionRequest(req *tripv1.AddPositionRequest) (uuid.UUID, erro
 
 	if req.GetRecordedAt() != nil {
 		if !req.GetRecordedAt().IsValid() {
-			return uuid.Nil, grpcdomainerror.Status(&trip.ValidationError{Field: "recorded_at", Message: "must be a valid timestamp"})
+			return uuid.Nil, grpcdomainerror.Status(&trip.ValidationError{Field: "recorded_at", Message: validTimestampMessage})
 		}
 		if req.GetRecordedAt().AsTime().After(time.Now().UTC().Add(time.Minute)) {
 			return uuid.Nil, grpcdomainerror.Status(&trip.ValidationError{Field: "recorded_at", Message: "must not be in the future"})
@@ -81,10 +83,10 @@ func (h *Handler) ListPositions(ctx context.Context, req *tripv1.ListPositionsRe
 		return nil, err
 	}
 	if from := req.GetFrom(); from != nil && !from.IsValid() {
-		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "from", Message: "must be a valid timestamp"})
+		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "from", Message: validTimestampMessage})
 	}
 	if to := req.GetTo(); to != nil && !to.IsValid() {
-		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "to", Message: "must be a valid timestamp"})
+		return nil, grpcdomainerror.Status(&trip.ValidationError{Field: "to", Message: validTimestampMessage})
 	}
 	positions, err := h.positions.List(ctx, tripID)
 	if err != nil {
@@ -102,7 +104,7 @@ func (h *Handler) ListPositions(ctx context.Context, req *tripv1.ListPositionsRe
 			continue
 		}
 		response.Positions = append(response.Positions, grpcconvert.Position(position))
-		if req.GetLimit() > 0 && int32(len(response.Positions)) >= req.GetLimit() {
+		if req.GetLimit() > 0 && len(response.Positions) >= int(req.GetLimit()) {
 			break
 		}
 	}

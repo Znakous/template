@@ -124,7 +124,9 @@ func shutdown(server *http.Server, grpcServer *googlegrpc.Server, app *container
 		}
 	}
 
-	app.StopStreams()
+	if err := app.StopStreams(shutdownCtx); err != nil {
+		shutdownErrors = append(shutdownErrors, fmt.Errorf("stop WebSocket connections: %w", err))
+	}
 	grpcStopped := make(chan struct{})
 	go func() {
 		grpcServer.GracefulStop()
