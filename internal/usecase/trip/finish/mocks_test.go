@@ -170,42 +170,42 @@ func (mr *MockmetricsMockRecorder) TripCompleted(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TripCompleted", reflect.TypeOf((*Mockmetrics)(nil).TripCompleted), ctx)
 }
 
-// MockcompletionEventPublisher is a mock of completionEventPublisher interface.
-type MockcompletionEventPublisher struct {
+// MockcompletionEventStore is a mock of completionEventStore interface.
+type MockcompletionEventStore struct {
 	ctrl     *gomock.Controller
-	recorder *MockcompletionEventPublisherMockRecorder
+	recorder *MockcompletionEventStoreMockRecorder
 	isgomock struct{}
 }
 
-// MockcompletionEventPublisherMockRecorder is the mock recorder for MockcompletionEventPublisher.
-type MockcompletionEventPublisherMockRecorder struct {
-	mock *MockcompletionEventPublisher
+// MockcompletionEventStoreMockRecorder is the mock recorder for MockcompletionEventStore.
+type MockcompletionEventStoreMockRecorder struct {
+	mock *MockcompletionEventStore
 }
 
-// NewMockcompletionEventPublisher creates a new mock instance.
-func NewMockcompletionEventPublisher(ctrl *gomock.Controller) *MockcompletionEventPublisher {
-	mock := &MockcompletionEventPublisher{ctrl: ctrl}
-	mock.recorder = &MockcompletionEventPublisherMockRecorder{mock}
+// NewMockcompletionEventStore creates a new mock instance.
+func NewMockcompletionEventStore(ctrl *gomock.Controller) *MockcompletionEventStore {
+	mock := &MockcompletionEventStore{ctrl: ctrl}
+	mock.recorder = &MockcompletionEventStoreMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockcompletionEventPublisher) EXPECT() *MockcompletionEventPublisherMockRecorder {
+func (m *MockcompletionEventStore) EXPECT() *MockcompletionEventStoreMockRecorder {
 	return m.recorder
 }
 
-// PublishCompleted mocks base method.
-func (m *MockcompletionEventPublisher) PublishCompleted(ctx context.Context, t trip.Trip) error {
+// StoreTripCompleted mocks base method.
+func (m *MockcompletionEventStore) StoreTripCompleted(ctx context.Context, t trip.Trip) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PublishCompleted", ctx, t)
+	ret := m.ctrl.Call(m, "StoreTripCompleted", ctx, t)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// PublishCompleted indicates an expected call of PublishCompleted.
-func (mr *MockcompletionEventPublisherMockRecorder) PublishCompleted(ctx, t any) *gomock.Call {
+// StoreTripCompleted indicates an expected call of StoreTripCompleted.
+func (mr *MockcompletionEventStoreMockRecorder) StoreTripCompleted(ctx, t any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishCompleted", reflect.TypeOf((*MockcompletionEventPublisher)(nil).PublishCompleted), ctx, t)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StoreTripCompleted", reflect.TypeOf((*MockcompletionEventStore)(nil).StoreTripCompleted), ctx, t)
 }
 
 // MocktripFinishedNotifier is a mock of tripFinishedNotifier interface.

@@ -13,7 +13,6 @@ import (
 
 	"github.com/Znakous/template/internal/config"
 	"github.com/Znakous/template/internal/events/tripcommand"
-	"github.com/Znakous/template/internal/events/tripcompleted"
 	"github.com/Znakous/template/internal/gateway/push"
 	grpcx "github.com/Znakous/template/internal/grpc"
 	positiongrpc "github.com/Znakous/template/internal/grpc/positions"
@@ -35,6 +34,7 @@ import (
 	"github.com/Znakous/template/internal/infra/telemetry"
 	"github.com/Znakous/template/internal/positionstream"
 	repoIdempotency "github.com/Znakous/template/internal/repository/idempotency"
+	repoOutbox "github.com/Znakous/template/internal/repository/outbox"
 	repoPosition "github.com/Znakous/template/internal/repository/position"
 	repoProcessedCommand "github.com/Znakous/template/internal/repository/processedcommand"
 	repoHistory "github.com/Znakous/template/internal/repository/status_history"
@@ -45,6 +45,7 @@ import (
 	createu "github.com/Znakous/template/internal/usecase/trip/create"
 	finishu "github.com/Znakous/template/internal/usecase/trip/finish"
 	getu "github.com/Znakous/template/internal/usecase/trip/get"
+	outboxworker "github.com/Znakous/template/internal/worker/outbox"
 	"github.com/Znakous/template/internal/worker/positions"
 	"github.com/Znakous/template/internal/ws"
 )
@@ -179,10 +180,37 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize Kafka retry publisher: %w", err)
 	}
-	completedEvents := tripcompleted.NewPublisher(retryingKafkaPublisher, cfg.TripEventsTopic, kafkaMetrics)
+	outboxRepository, err := repoOutbox.New(
+		pool,
+		cfg.DatabaseQueryTimeout,
+		outboxProcessingTimeout(cfg.DatabaseQueryTimeout, retryer.MaxElapsed(cfg.BrokerRequestTimeout)),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initialize outbox repository: %w", err)
+	}
+	outboxMetrics, err := positiontelemetry.NewOutboxMetrics()
+	if err != nil {
+		return nil, fmt.Errorf("initialize outbox metrics: %w", err)
+	}
+	outboxPublisher, err := outboxworker.New(
+		outboxRepository,
+		retryingKafkaPublisher,
+		retryer,
+		outboxMetrics,
+		kafkaMetrics,
+		logger,
+		outboxworker.Config{
+			Topic:     cfg.TripEventsTopic,
+			PollEvery: cfg.OutboxPollInterval,
+			BatchSize: cfg.OutboxBatchSize,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initialize outbox publisher: %w", err)
+	}
 	finishUC := finishu.New(
 		transactions, tripRepo, historyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
-		completedEvents, positionStreams,
+		outboxRepository, positionStreams,
 	)
 	finishUC.SetTripCacheInvalidator(tripCache)
 	finishUC.SetTripEventNotifier(driverUpdates)
@@ -260,6 +288,16 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	if err := positionPool.Start(ctx); err != nil {
 		return nil, fmt.Errorf("start position worker pool: %w", err)
 	}
+	if err := outboxPublisher.Start(ctx); err != nil {
+		return nil, fmt.Errorf("start outbox publisher: %w", err)
+	}
+	closers = append(closers, func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := outboxPublisher.Stop(closeCtx); err != nil {
+			logger.Error("close outbox publisher", "error", err)
+		}
+	})
 	commandHandler := tripcommand.NewConsumer(createUC, kafkaMetrics)
 	deadLetterPublisher := tripcommand.NewDeadLetterPublisher(retryingKafkaPublisher, cfg.TripCommandsDLQTopic, logger, kafkaMetrics)
 	consumerCtx, cancelConsumer := context.WithCancel(ctx)
@@ -328,8 +366,9 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 				stopErr = consumerErr
 			}
 			positionErr := positionPool.Stop(stopCtx)
-			if stopErr != nil || positionErr != nil {
-				return fmt.Errorf("stop background services: %w", errors.Join(stopErr, positionErr))
+			outboxErr := outboxPublisher.Stop(stopCtx)
+			if stopErr != nil || positionErr != nil || outboxErr != nil {
+				return fmt.Errorf("stop background services: %w", errors.Join(stopErr, positionErr, outboxErr))
 			}
 			return nil
 		},
@@ -367,4 +406,12 @@ func newPushClient(
 	default:
 		return nil, nil, fmt.Errorf("unsupported push transport %q", cfg.PushTransport)
 	}
+}
+
+func outboxProcessingTimeout(queryTimeout, publishBudget time.Duration) time.Duration {
+	const maxDuration = time.Duration(1<<63 - 1)
+	if publishBudget > maxDuration-queryTimeout {
+		return maxDuration
+	}
+	return queryTimeout + publishBudget
 }

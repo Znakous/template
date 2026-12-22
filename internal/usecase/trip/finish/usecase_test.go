@@ -50,10 +50,11 @@ func TestFinish_Success(t *testing.T) {
 	trips := NewMocktripRepository(ctrl)
 	history := NewMockstatusHistoryRepository(ctrl)
 	metrics := NewMockmetrics(ctrl)
+	outbox := NewMockcompletionEventStore(ctrl)
 	streams := NewMocktripFinishedNotifier(ctrl)
 	uc := finish.New(
 		tx, trips, history, time.Second, metrics,
-		slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, streams,
+		slog.New(slog.NewJSONHandler(io.Discard, nil)), outbox, streams,
 	)
 	var invalidatedID uuid.UUID
 	uc.SetTripCacheInvalidator(tripCacheInvalidatorFunc(func(id uuid.UUID) {
@@ -75,6 +76,7 @@ func TestFinish_Success(t *testing.T) {
 	)
 	trips.EXPECT().Finish(gomock.Any(), gomock.Any(), gomock.Any()).Return(finished, nil)
 	history.EXPECT().Add(gomock.Any(), gomock.Any(), gomock.Any(), trip.StatusCompleted, nil).Return(nil)
+	outbox.EXPECT().StoreTripCompleted(gomock.Any(), finished).Return(nil)
 	metrics.EXPECT().TripCompleted(gomock.Any())
 	streams.EXPECT().Finish(finished.ID)
 
@@ -93,34 +95,31 @@ func TestFinish_Success(t *testing.T) {
 	}
 }
 
-func TestFinish_PublishFailureDoesNotFailCompletedTrip(t *testing.T) {
+func TestFinish_OutboxFailureRollsBackTrip(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	transactions := NewMocktxManager(ctrl)
 	trips := NewMocktripRepository(ctrl)
 	history := NewMockstatusHistoryRepository(ctrl)
 	metrics := NewMockmetrics(ctrl)
-	publisher := NewMockcompletionEventPublisher(ctrl)
+	outbox := NewMockcompletionEventStore(ctrl)
 	uc := finish.New(
 		transactions, trips, history, time.Second, metrics,
-		slog.New(slog.NewJSONHandler(io.Discard, nil)), publisher, nil,
+		slog.New(slog.NewJSONHandler(io.Discard, nil)), outbox, nil,
 	)
 	completed := trip.Trip{ID: uuid.New(), Status: trip.StatusCompleted}
+	outboxErr := errors.New("database unavailable")
 
 	transactions.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, fn func(context.Context) error) error { return fn(context.Background()) },
 	)
 	trips.EXPECT().Finish(gomock.Any(), completed.ID, gomock.Any()).Return(completed, nil)
 	history.EXPECT().Add(gomock.Any(), completed.ID, gomock.Any(), trip.StatusCompleted, nil).Return(nil)
-	metrics.EXPECT().TripCompleted(gomock.Any())
-	publisher.EXPECT().PublishCompleted(gomock.Any(), completed).Return(errors.New("broker unavailable"))
+	outbox.EXPECT().StoreTripCompleted(gomock.Any(), completed).Return(outboxErr)
+	metrics.EXPECT().TripCompleted(gomock.Any()).Times(0)
 
-	got, err := uc.Finish(context.Background(), completed.ID)
-	if err != nil {
-		t.Fatalf("Finish() returned publish error: %v", err)
-	}
-	if got.ID != completed.ID {
-		t.Fatalf("got trip %+v", got)
+	if _, err := uc.Finish(context.Background(), completed.ID); !errors.Is(err, outboxErr) {
+		t.Fatalf("Finish() error = %v, want wrapped outbox error %v", err, outboxErr)
 	}
 }
 

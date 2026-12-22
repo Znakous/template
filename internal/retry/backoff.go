@@ -27,6 +27,10 @@ func (r *Retryer) backoffWithRandom(retryIndex int, random float64) time.Duratio
 	return time.Duration(delay)
 }
 
+func (r *Retryer) Delay(retryIndex int) time.Duration {
+	return r.backoff(retryIndex)
+}
+
 func (r *Retryer) MaxElapsed(attemptTimeout time.Duration) time.Duration {
 	const maxDuration = time.Duration(1<<63 - 1)
 	total := time.Duration(0)

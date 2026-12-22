@@ -27,8 +27,8 @@ type (
 		TripCompleted(ctx context.Context)
 	}
 
-	completionEventPublisher interface {
-		PublishCompleted(ctx context.Context, t trip.Trip) error
+	completionEventStore interface {
+		StoreTripCompleted(ctx context.Context, t trip.Trip) error
 	}
 
 	tripFinishedNotifier interface {

@@ -47,6 +47,8 @@ type Config struct {
 	WSWriteTimeout          time.Duration
 	WSPingInterval          time.Duration
 	WSClientBufferSize      int
+	OutboxPollInterval      time.Duration
+	OutboxBatchSize         int
 	BrokerBrokers           []string
 	TripEventsTopic         string
 	TripCommandsTopic       string
@@ -76,6 +78,7 @@ func Load() (Config, error) {
 		loadPushConfig,
 		loadCacheConfig,
 		loadWebSocketConfig,
+		loadOutboxConfig,
 		loadBrokerConfig,
 		loadTelemetryConfig,
 	} {
@@ -242,6 +245,17 @@ func loadWebSocketConfig(cfg *Config) error {
 		return err
 	}
 	if cfg.WSClientBufferSize, err = requiredPositiveInt("WS_CLIENT_BUFFER_SIZE"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func loadOutboxConfig(cfg *Config) error {
+	var err error
+	if cfg.OutboxPollInterval, err = requiredDuration("OUTBOX_POLL_INTERVAL"); err != nil {
+		return err
+	}
+	if cfg.OutboxBatchSize, err = requiredPositiveInt("OUTBOX_BATCH_SIZE"); err != nil {
 		return err
 	}
 	return nil
