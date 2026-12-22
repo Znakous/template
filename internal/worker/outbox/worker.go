@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/Znakous/template/internal/infra/kafka"
 	"github.com/Znakous/template/internal/repository/outbox"
 	"github.com/Znakous/template/internal/retry"
@@ -113,8 +115,8 @@ func (w *Worker) run(ctx context.Context) {
 	defer close(w.done)
 	ticker := time.NewTicker(w.config.PollEvery)
 	defer ticker.Stop()
-	w.logger.Info("outbox publisher started", "poll_interval", w.config.PollEvery, "batch_size", w.config.BatchSize)
-	defer w.logger.Info("outbox publisher stopped")
+	w.logLifecycle(ctx, "outbox publisher started", "poll_interval", w.config.PollEvery, "batch_size", w.config.BatchSize)
+	defer w.logLifecycle(ctx, "outbox publisher stopped")
 
 	w.processOnce(ctx)
 	for {
@@ -128,6 +130,8 @@ func (w *Worker) run(ctx context.Context) {
 }
 
 func (w *Worker) processOnce(ctx context.Context) {
+	ctx, span := otel.Tracer("trip-service").Start(ctx, "tripgo.outbox.process_batch")
+	defer span.End()
 	_, processErr := w.store.ProcessBatch(ctx, w.config.BatchSize, w.publish)
 	stats, statsErr := w.store.PendingStats(ctx)
 	if statsErr == nil {
@@ -139,6 +143,12 @@ func (w *Worker) processOnce(ctx context.Context) {
 	if processErr != nil {
 		w.logger.ErrorContext(ctx, "process outbox batch failed", "error", processErr)
 	}
+}
+
+func (w *Worker) logLifecycle(ctx context.Context, message string, args ...any) {
+	ctx, span := otel.Tracer("trip-service").Start(ctx, "tripgo.outbox.lifecycle")
+	defer span.End()
+	w.logger.InfoContext(ctx, message, args...)
 }
 
 func (w *Worker) publish(ctx context.Context, event outbox.Event) (time.Duration, error) {

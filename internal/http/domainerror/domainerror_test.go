@@ -114,6 +114,28 @@ func TestWriteBadRequest(t *testing.T) {
 	}
 }
 
+func TestWriteServiceUnavailable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/ws/v1/drivers/abc", nil)
+
+	domainerror.WriteServiceUnavailable(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if contentType := rec.Header().Get("Content-Type"); contentType != "application/problem+json" {
+		t.Fatalf("Content-Type = %q, want application/problem+json", contentType)
+	}
+	var body api.Problem
+	if err := decodeBody(rec.Body.String(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Code != "service_unavailable" || int(body.Status) != http.StatusServiceUnavailable {
+		t.Fatalf("problem = (%q, %d), want (service_unavailable, %d)",
+			body.Code, body.Status, http.StatusServiceUnavailable)
+	}
+}
+
 func decodeBody(s string, out any) error {
 	return json.Unmarshal([]byte(s), out)
 }

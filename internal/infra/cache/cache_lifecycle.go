@@ -73,15 +73,7 @@ func (c *Cache) removeExpired(ctx context.Context, now time.Time) {
 	for i := range c.shards {
 		s := &c.shards[i]
 		s.mu.Lock()
-		for element := s.lru.Back(); element != nil; {
-			previous := element.Prev()
-			id := element.Value.(uuid.UUID)
-			if !now.Before(s.entries[id].expiresAt) {
-				c.removeEntryLocked(s, id)
-				c.metrics.eviction(ctx, "ttl")
-			}
-			element = previous
-		}
+		c.removeExpiredLocked(ctx, s, now)
 		s.mu.Unlock()
 	}
 }

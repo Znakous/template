@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/Znakous/template/internal/domain/trip"
+	"github.com/Znakous/template/internal/http/domainerror"
 )
 
 type Config struct {
@@ -145,16 +146,16 @@ func newHub(config Config, logger *slog.Logger, instruments metrics) (*Hub, erro
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r == nil {
-		http.Error(w, "request is required", http.StatusBadRequest)
+		domainerror.WriteBadRequest(w, nil, "Request is required")
 		return
 	}
 	if h.isClosed() {
-		http.Error(w, "WebSocket service is shutting down", http.StatusServiceUnavailable)
+		domainerror.WriteServiceUnavailable(w, r)
 		return
 	}
 	driverID, err := uuid.Parse(chi.URLParam(r, "driverId"))
 	if err != nil {
-		http.Error(w, "driverId must be a UUID", http.StatusBadRequest)
+		domainerror.WriteBadRequest(w, r, "driverId must be a UUID")
 		return
 	}
 
@@ -361,7 +362,7 @@ func (c *client) writeLoop(ctx context.Context) {
 			err := c.conn.Ping(pingCtx)
 			cancel()
 			if err != nil {
-				c.hub.logger.Warn("WebSocket ping failed", "error", err)
+				c.hub.logger.WarnContext(ctx, "WebSocket ping failed", "error", err)
 				c.forceClose()
 				return
 			}
@@ -371,7 +372,7 @@ func (c *client) writeLoop(ctx context.Context) {
 			cancel()
 			if err != nil {
 				c.hub.metrics.messageSent(ctx, "dropped")
-				c.hub.logger.Warn("WebSocket event write failed", "error", err)
+				c.hub.logger.WarnContext(ctx, "WebSocket event write failed", "error", err)
 				c.forceClose()
 				return
 			}

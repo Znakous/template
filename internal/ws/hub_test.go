@@ -19,6 +19,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/Znakous/template/internal/domain/trip"
+	"github.com/Znakous/template/internal/generated"
 	"github.com/Znakous/template/internal/http/middleware"
 )
 
@@ -132,7 +133,11 @@ func TestWebSocketReceivesCreatedAndCompletedContractEvents(t *testing.T) {
 
 	driverID := uuid.New()
 	connection := dial(t, server.URL, driverID)
-	defer connection.Close(websocket.StatusNormalClosure, "test finished")
+	defer func() {
+		if err := connection.Close(websocket.StatusNormalClosure, "test finished"); err != nil {
+			t.Errorf("close WebSocket connection: %v", err)
+		}
+	}()
 	waitForConnections(t, hub, 1)
 
 	created := trip.Trip{ID: uuid.New(), DriverID: driverID}
@@ -146,7 +151,6 @@ func TestWebSocketReceivesCreatedAndCompletedContractEvents(t *testing.T) {
 		t.Fatalf("NotifyCompleted() error = %v", err)
 	}
 	assertEvent(t, connection, "trip.completed", completed.ID)
-
 }
 
 func TestHubPublishesOnlyToMatchingDriver(t *testing.T) {
@@ -380,9 +384,62 @@ func TestWebSocketRejectsMalformedDriverID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET malformed WebSocket path: %v", err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close malformed WebSocket response body: %v", err)
+		}
+	}()
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusBadRequest)
+	}
+	if contentType := response.Header.Get("Content-Type"); contentType != "application/problem+json" {
+		t.Fatalf("Content-Type = %q, want application/problem+json", contentType)
+	}
+	var body api.Problem
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode problem response: %v", err)
+	}
+	if body.Code != "invalid_request" || int(body.Status) != http.StatusBadRequest {
+		t.Fatalf("problem response = (%q, %d), want (invalid_request, %d)",
+			body.Code, body.Status, http.StatusBadRequest)
+	}
+}
+
+func TestWebSocketRejectsConnectionsDuringShutdownWithProblem(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	hub, _ := newTestHub(t, Config{
+		WriteTimeout:     time.Second,
+		PingInterval:     time.Second,
+		ClientBufferSize: 1,
+	})
+	if err := hub.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown hub: %v", err)
+	}
+	server := newTestServer(hub)
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/ws/v1/drivers/" + uuid.NewString())
+	if err != nil {
+		t.Fatalf("GET during shutdown: %v", err)
+	}
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close shutdown WebSocket response body: %v", err)
+		}
+	}()
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusServiceUnavailable)
+	}
+	if contentType := response.Header.Get("Content-Type"); contentType != "application/problem+json" {
+		t.Fatalf("Content-Type = %q, want application/problem+json", contentType)
+	}
+	var body api.Problem
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode problem response: %v", err)
+	}
+	if body.Code != "service_unavailable" || int(body.Status) != http.StatusServiceUnavailable {
+		t.Fatalf("problem response = (%q, %d), want (service_unavailable, %d)",
+			body.Code, body.Status, http.StatusServiceUnavailable)
 	}
 }
 

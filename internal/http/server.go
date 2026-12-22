@@ -26,7 +26,6 @@ type Server struct {
 	finish    *finish.Handler
 	health    *health.Handler
 	positions *positionhttp.Handler
-	updates   *ws.Hub
 }
 
 func NewRouter(
@@ -41,7 +40,7 @@ func NewRouter(
 	activeRequests metric.Int64UpDownCounter,
 	updates *ws.Hub,
 ) http.Handler {
-	s := &Server{create: create, get: get, finish: finish, health: health, positions: positions, updates: updates}
+	s := &Server{create: create, get: get, finish: finish, health: health, positions: positions}
 	router := chi.NewRouter()
 	router.Use(
 		middleware.Recover(logger),

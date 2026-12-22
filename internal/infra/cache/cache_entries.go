@@ -11,6 +11,7 @@ import (
 )
 
 func (c *Cache) insertLocked(ctx context.Context, s *shard, id uuid.UUID, value trip.Trip, now time.Time) {
+	c.removeExpiredLocked(ctx, s, now)
 	if _, exists := s.entries[id]; exists {
 		c.removeEntryLocked(s, id)
 	}
@@ -28,6 +29,18 @@ func (c *Cache) insertLocked(ctx context.Context, s *shard, id uuid.UUID, value 
 		trip:      cloneTrip(value),
 		expiresAt: now.Add(c.ttl),
 		element:   element,
+	}
+}
+
+func (c *Cache) removeExpiredLocked(ctx context.Context, s *shard, now time.Time) {
+	for element := s.lru.Back(); element != nil; {
+		previous := element.Prev()
+		id := element.Value.(uuid.UUID)
+		if cached := s.entries[id]; cached != nil && !now.Before(cached.expiresAt) {
+			c.removeEntryLocked(s, id)
+			c.metrics.eviction(ctx, "ttl")
+		}
+		element = previous
 	}
 }
 

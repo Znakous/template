@@ -221,51 +221,12 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	positionUC := positionu.New(transactions, positionRepo, tripRepo, cfg.DatabaseQueryTimeout, positionMetrics, positionStreams)
 	positionUC.SetTripCacheInvalidator(tripCache)
 
-	pushClient, closePushClient, err := newPushClient(cfg, logger, tel)
+	positionPool, closePushClient, err := newPositionWorkerPool(
+		cfg, logger, tel, retryer, positionUC, positionMetrics,
+	)
+	closers = append(closers, closePushClient)
 	if err != nil {
 		return nil, err
-	}
-	closers = append(closers, closePushClient)
-	rateLimiter, err := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
-	if err != nil {
-		return nil, fmt.Errorf("initialize Push Service rate limiter: %w", err)
-	}
-	limitedPushClient, err := positions.NewLimitedRequester(pushClient, rateLimiter)
-	if err != nil {
-		return nil, fmt.Errorf("initialize Push Service rate limiter: %w", err)
-	}
-	pushClient = limitedPushClient
-	retryingPushClient, err := push.NewRetryingRequester(pushClient, retryer)
-	if err != nil {
-		return nil, fmt.Errorf("initialize Push Service retry client: %w", err)
-	}
-	pushBreaker, err := circuitbreaker.New(circuitbreaker.Config{
-		FailureThreshold: cfg.PushCircuitBreaker.FailureThreshold,
-		OpenTimeout:      cfg.PushCircuitBreaker.OpenTimeout,
-		SuccessThreshold: cfg.PushCircuitBreaker.SuccessThreshold,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
-	}
-	circuitBreakingPushClient, err := push.NewCircuitBreakingRequester(retryingPushClient, pushBreaker)
-	if err != nil {
-		return nil, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
-	}
-	pushClient = circuitBreakingPushClient
-	positionPool, err := positions.New(
-		positionUC,
-		pushClient,
-		positionMetrics,
-		logger,
-		nil,
-		cfg.PositionCheckInterval,
-		cfg.PositionStaleAfter,
-		cfg.PositionWorkers,
-		cfg.PositionQueueSize,
-		cfg.PushRequestTimeout,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("initialize position worker pool: %w", err)
 	}
 	createUC := createu.New(
 		transactions, tripRepo, historyRepo, idempotencyRepo, cfg.DatabaseQueryTimeout, tel.Business, logger,
@@ -285,11 +246,8 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 			logger.Error("close Kafka consumer", "error", err)
 		}
 	})
-	if err := positionPool.Start(ctx); err != nil {
-		return nil, fmt.Errorf("start position worker pool: %w", err)
-	}
-	if err := outboxPublisher.Start(ctx); err != nil {
-		return nil, fmt.Errorf("start outbox publisher: %w", err)
+	if err := startBackgroundServices(ctx, positionPool, outboxPublisher); err != nil {
+		return nil, err
 	}
 	closers = append(closers, func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
@@ -379,6 +337,77 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 	initialized = true
 	return container, nil
+}
+
+func newPositionWorkerPool(
+	cfg config.Config,
+	logger *slog.Logger,
+	tel *telemetry.Telemetry,
+	retryer *retry.Retryer,
+	positionUC *positionu.Usecase,
+	positionMetrics *positiontelemetry.PositionMetrics,
+) (*positions.Pool, func(), error) {
+	pushClient, closePushClient, err := newPushClient(cfg, logger, tel)
+	if closePushClient == nil {
+		closePushClient = func() {}
+	}
+	if err != nil {
+		return nil, closePushClient, err
+	}
+	rateLimiter, err := ratelimiter.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize Push Service rate limiter: %w", err)
+	}
+	limitedPushClient, err := positions.NewLimitedRequester(pushClient, rateLimiter)
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize Push Service rate limiter: %w", err)
+	}
+	retryingPushClient, err := push.NewRetryingRequester(limitedPushClient, retryer)
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize Push Service retry client: %w", err)
+	}
+	pushBreaker, err := circuitbreaker.New(circuitbreaker.Config{
+		FailureThreshold: cfg.PushCircuitBreaker.FailureThreshold,
+		OpenTimeout:      cfg.PushCircuitBreaker.OpenTimeout,
+		SuccessThreshold: cfg.PushCircuitBreaker.SuccessThreshold,
+	})
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
+	}
+	circuitBreakingPushClient, err := push.NewCircuitBreakingRequester(retryingPushClient, pushBreaker)
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize Push Service circuit breaker: %w", err)
+	}
+	positionPool, err := positions.New(
+		positionUC,
+		circuitBreakingPushClient,
+		positionMetrics,
+		logger,
+		nil,
+		cfg.PositionCheckInterval,
+		cfg.PositionStaleAfter,
+		cfg.PositionWorkers,
+		cfg.PositionQueueSize,
+		cfg.PushRequestTimeout,
+	)
+	if err != nil {
+		return nil, closePushClient, fmt.Errorf("initialize position worker pool: %w", err)
+	}
+	return positionPool, closePushClient, nil
+}
+
+func startBackgroundServices(
+	ctx context.Context,
+	positionPool *positions.Pool,
+	outboxPublisher *outboxworker.Worker,
+) error {
+	if err := positionPool.Start(ctx); err != nil {
+		return fmt.Errorf("start position worker pool: %w", err)
+	}
+	if err := outboxPublisher.Start(ctx); err != nil {
+		return fmt.Errorf("start outbox publisher: %w", err)
+	}
+	return nil
 }
 
 func newPushClient(
